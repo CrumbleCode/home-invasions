@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:transparent}</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="760" viewBox="0 0 1600 760">
+<defs>
+ <linearGradient id="warm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF6CF"/><stop offset=".38" stop-color="#FFD25E"/><stop offset=".72" stop-color="#FF9A2E"/><stop offset="1" stop-color="#E8481F"/></linearGradient>
+ <linearGradient id="cold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".5" stop-color="#DCEBFF"/><stop offset="1" stop-color="#7FA9E8"/></linearGradient>
+ <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE79A" stop-opacity=".95"/><stop offset="1" stop-color="#FFE79A" stop-opacity="0"/></linearGradient>
+ <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF6B5A"/><stop offset=".5" stop-color="#D42A22"/><stop offset="1" stop-color="#7C1210"/></linearGradient>
+ <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="16"/></filter>
+ <filter id="soft"><feGaussianBlur stdDeviation="5"/></filter>
+ <!-- a house with a keyhole for the O -->
+ <path id="house" d="M0 -196 L118 -98 L118 86 Q118 112 92 112 L-92 112 Q-118 112 -118 86 L-118 -98 Z"/>
+ <path id="key" d="M0 -66 a44 44 0 0 1 25 80 L42 84 L-42 84 L-25 14 a44 44 0 0 1 25 -80 Z"/>
+</defs>
+<g transform="translate(800 330) skewX(-7)" font-family="Impact" text-anchor="middle">
+ <g id="top" font-size="368" transform="translate(66 0) scale(1.1 1)">
+  <!-- dark body behind everything -->
+  <g stroke="#070B18" stroke-width="46" stroke-linejoin="round" fill="#070B18"><text x="-436" y="106">H</text><use href="#house" x="-216"/><text x="50" y="106">M</text><text x="290" y="106">E</text></g>
+  <g stroke="#F3F7FF" stroke-width="13" stroke-linejoin="round" fill="none"><text x="-436" y="106">H</text><use href="#house" x="-216"/><text x="50" y="106">M</text><text x="290" y="106">E</text></g>
+  <g stroke="#0B1330" stroke-width="7" stroke-linejoin="round"><text x="-436" y="106" fill="url(#warm)">H</text><use href="#house" x="-216" fill="url(#warm)"/><text x="50" y="106" fill="url(#warm)">M</text><text x="290" y="106" fill="url(#warm)">E</text></g>
+ </g>
+</g>
+<g transform="translate(800 330) skewX(-7)">
+ <g transform="translate(-171.6 14)"><use href="#key" fill="#FFE79A" filter="url(#glow)" opacity=".9"/><use href="#key" fill="#060A17"/></g>
+</g>
+<g transform="translate(800 648) skewX(-7)" font-family="Impact" text-anchor="middle" font-size="222" letter-spacing="7">
+ <text stroke="#070B18" stroke-width="44" stroke-linejoin="round" fill="#070B18">INVASIONS</text>
+ <text stroke="#F3F7FF" stroke-width="11" stroke-linejoin="round" fill="none">INVASIONS</text>
+ <text stroke="#0B1330" stroke-width="6" stroke-linejoin="round" fill="url(#cold)" paint-order="stroke">INVASIONS</text>
+</g>
+<!-- a crowbar through the gap between the words: a flat chisel end left, a bent claw right -->
+<g transform="translate(800 466) rotate(-2.6)" stroke-linejoin="round">
+ <g id="bar"><path id="rod" d="M-556 9 L-520 -13 L440 -13 Q498 -14 503 -62 L508 -92 Q512 -118 540 -124 L574 -128 L560 -108 L580 -98 L548 -92 Q536 -90 534 -76 L530 -52 Q520 14 446 13 L-514 13 Z"/></g>
+ <use href="#rod" fill="#070B18" stroke="#070B18" stroke-width="40"/>
+ <use href="#rod" fill="none" stroke="#F3F7FF" stroke-width="11"/>
+ <use href="#rod" fill="url(#steel)" stroke="#0B1330" stroke-width="5"/>
+ <path d="M-512 -6 L442 -6 Q506 -8 511 -60 L516 -92" fill="none" stroke="#FFC0B4" stroke-width="5" stroke-linecap="round" opacity=".85"/>
+</g>
+</svg>

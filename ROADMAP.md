@@ -7,6 +7,10 @@ It should feel like part of the game. Nothing below is promised; what the game o
 - Hold somebody up: the game puts their hands up and offers to rob or dismiss them. A call in progress stops.
 - Listen at the door: is there a sound inside, are they asleep, is there an alarm box.
 
+## First: the game's own robbery system
+The game keeps places that can be robbed, with their own alarm, safe, loot and the people's reactions. We look at how it does that in a shop first.
+If homes can be such places, much of what this mod does itself now can be the game's: the alarm, who panics, witnesses who report it, robbing somebody.
+
 ## Next: scouting and empty homes
 - Homes where nobody is in: at work by day, out in the evening, away for a few days. Every home its own rhythm, the same people every time.
 - Signs you see from the street instead of reading them: lights, a car in the drive, post piling up at the mailbox.
