@@ -1,0 +1,5 @@
+/build/
+/dist/
+/tests/out/
+__pycache__/
+*.obj

@@ -1,0 +1,48 @@
+# Home Invasions
+
+Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors, which gives the houses their insides.
+
+> [!CAUTION]
+> **Own your copy of the game.** This is a free, fan-made, single-player mod: play it offline, at your own risk, without warranty (see [LICENSE](LICENSE)).
+> It contains no files of the game. GTA VI and its names are trademarks of Rockstar Games / Take-Two Interactive; this project is not affiliated with them.
+
+## What it does
+- **Getting in is the game's own.** Run at the door to break it open, loudly, or use the snap gun, quietly. The richest homes only give way to the snap gun.
+- **What you find lies there for real:** on bedside tables, desks and dressers. You pick it up with the game's own button and it goes in the game's own bag. Jewels in rich homes, marked bills in shady ones, drugs now and then out in the country. Sell it to the game's fences.
+- **The people who live there are all different.** Some run, some hide and call the police, some give up, some fight, a few are armed. They hear you, unless you sneak. They see you, unless you stay out of sight. At night most are asleep.
+- **No stars until somebody calls.** A call takes seven seconds. Aim at the caller, or knock them down, and it stops.
+- **Alarms** in rich and shady homes: first the box beeps, then the siren goes, then the police know.
+- **Stand still at a door** for a moment to notice what you can: who is in, an alarm box, a door that will not give.
+- A home you emptied stays empty for about a week in the game.
+
+<p>
+  <img src="docs/screenshots/door.jpg" alt="At a locked door: use the snap gun, or break it open" width="49%">
+  <img src="docs/screenshots/loot.jpg" alt="Cash on a bedside table, with the loot bag on" width="49%">
+  <img src="docs/screenshots/resident.jpg" alt="A resident with his hands up while somebody else calls the police" width="49%">
+  <img src="docs/screenshots/alarm.jpg" alt="The alarm goes off while the bag fills" width="49%">
+</p>
+
+## You need
+- VI Interiors 0.7.1-win.11 or newer. Most homes are in its addition "141 More Homes"; the mod uses the ones you have
+- VISE
+
+## Settings
+`HomeInvasions.ini`, next to the mod:
+
+| Setting | What it does | Standard |
+|---|---|---|
+| `messages` | the short lines on the screen | 1 |
+| `alarms` | homes can have an alarm | 1 |
+| `alarm_volume` | how loud, 0 to 100 | 50 |
+| `police` | calls and alarms bring the police | 1 |
+| `residents` | the people notice you | 1 |
+| `empty_for_minutes` | minutes of play before there is something again | 336 |
+
+## Not in it yet
+Safes, jobs, mansions, and neighbours who call.
+
+## Building it yourself
+Visual Studio 2022 with C++, then `build.bat`. `tests/build_sim.bat` plays the rules thousands of times without the game.
+
+## Credits
+See [NOTICE.md](NOTICE.md). MIT, see [LICENSE](LICENSE).

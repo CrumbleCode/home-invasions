@@ -1,0 +1,47 @@
+// Plays the rules without the game: what does a home pay, how does it differ, do the people behave.
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <string>
+#include "../src/rules.h"
+using namespace rules;
+static int bad = 0;
+#define CHECK(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); ++bad; } } while (0)
+int main() {
+    const char* names[] = {"plain", "rich", "shady", "remote"};
+    double mean[4];
+    Dice d{42};
+    for (int k = 0; k < 4; ++k) {
+        std::vector<int> got; std::map<std::string, int> what; int none = 0; const int N = 20000;
+        for (int i = 0; i < N; ++i) {
+            const std::vector<int> things = stock(Kind(k), d);
+            for (int t : things) what[kItem[t].name]++;
+            const int w = worthOf(things); CHECK(w > 0 && w <= of(Kind(k)).most); got.push_back(w); none += things.size();
+        }
+        std::sort(got.begin(), got.end()); double sum = 0; for (int g : got) sum += g; mean[k] = sum / N;
+        printf("%-7s mean $%4.0f  10%% $%4d  half $%4d  90%% $%4d  things %.1f |", names[k], mean[k], got[N / 10], got[N / 2], got[N * 9 / 10], double(none) / N);
+        std::vector<std::pair<int, std::string>> w; for (auto& [a, b] : what) w.push_back({b, a}); std::sort(w.rbegin(), w.rend());
+        for (size_t i = 0; i < 6 && i < w.size(); ++i) printf(" %s %.2f", w[i].second.c_str(), double(w[i].first) / N);
+        printf("\n");
+    }
+    CHECK(mean[1] > 2 * mean[0]); CHECK(mean[2] > mean[0]); CHECK(mean[3] <= mean[0] * 1.15);
+    double open = 0, pick = 0; int no = 0, np = 0, alarms[4]{}, count[4]{}, ch[5]{};
+    for (const Home& h : kHomes) {
+        const Facts f = facts(h), g = facts(h); CHECK(f.alarm == g.alarm && f.pickOnly == g.pickOnly);
+        ++count[int(h.kind)]; alarms[int(h.kind)] += f.alarm; (f.pickOnly ? pick : open) += mean[int(h.kind)]; ++(f.pickOnly ? np : no);
+        for (int p = 0; p < 3; ++p) { CHECK(characterOf(h, p) == characterOf(h, p)); ++ch[int(characterOf(h, p))]; }
+    }
+    printf("to break open: %d homes, mean $%.0f; snap gun only: %d homes, mean $%.0f\n", no, open / no, np, pick / np);
+    CHECK(pick / np > 1.8 * open / no);
+    printf("alarms: plain %d/%d rich %d/%d shady %d/%d remote %d/%d; people: flee %d hide %d give up %d fight %d armed %d\n", alarms[0], count[0], alarms[1], count[1], alarms[2], count[2], alarms[3], count[3], ch[0], ch[1], ch[2], ch[3], ch[4]);
+    // Sneaking past somebody asleep: never known. In sight and near: known within half a second. A broken door wakes who is near, not who is far.
+    float a = 0; for (int i = 0; i < 1000; ++i) a = notice(a, {false, false, true, true}, .1f); CHECK(a == 0);
+    a = 0; float t = 0; while (a < 1 && t < 9) a = notice(a, {true, false, false, true}, .05f), t += .05f; CHECK(t < .6f);
+    a = 0; for (int i = 0; i < 20; ++i) a = notice(a, {true, false, true, true}, .1f); CHECK(a == 0);          // eyes shut
+    CHECK(wake(Noise::DoorBroken, 3) >= kUneasy && wake(Noise::DoorBroken, 30) == 0);
+    // A broken door: somebody awake near by is there before somebody asleep; who is far away never comes; nobody comes at once.
+    CHECK(findsOut(Noise::DoorBroken, 3, false, .5f) < findsOut(Noise::DoorBroken, 3, true, .5f) && findsOut(Noise::DoorBroken, 25, false, 0) == 0 && findsOut(Noise::DoorBroken, 0, false, 0) >= 3);
+    Alarm al; al.there = true; CHECK(!al.tick(99)); al.opened(); int told = 0; for (int i = 0; i < 1000; ++i) { told += al.tick(.1f); if (i == 50) CHECK(!al.loud()); if (i == 200) CHECK(al.loud()); } CHECK(told == 1);
+    Alarm none; none.opened(); CHECK(!none.tick(1000));
+    printf(bad ? "%d FAILED\n" : "all good\n", bad); return bad != 0;
+}
