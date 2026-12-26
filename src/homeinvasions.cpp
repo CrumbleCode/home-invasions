@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -16,6 +18,7 @@
 #include "vi_interiors.h"
 #include "places.h"
 #include "rules.h"
+#include "ways.h"
 
 namespace {
 constexpr const char* kVersion = "0.1.0";
@@ -173,10 +176,11 @@ struct Resident {
     Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false;
     float dialled = 0; uint64_t since = 0, startCall = 0, logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
     uint64_t fightsFrom = 0, chaseAt = 0, chasing = 0;                      // with bare hands: when to come after the player again, and since when
+    std::vector<ways::At> way; size_t step = 0; uint64_t legAt = 0, closerAt = 0; float closest = 0; bool leaving = false, again = false;   // the way they go, and if it is out of the home
 };
 struct Thing { Object prop; int item; bool taken = false; };
 struct Visit {
-    const Known* k = nullptr;
+    const Known* k = nullptr; ways::Net net;
     bool wasLocked = false, open = false, inside = false, out = false, trespass = false, stocked = false, scouted = false;
     std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; bool beeped = false, loud = false; uint64_t loudAt = 0, brokeAt = 0; Sound sound;
     int taken = 0, worth = 0; uint64_t atDoor = 0, began = now();
@@ -247,11 +251,58 @@ void loud(Visit& v, rules::Noise n, const Resident* only = nullptr) {
         logf("resident at %.1f m heard it, and finds out in %.1f s", m, in);
     }
 }
+void quiet(Visit& v) { for (Resident& o : v.people) o.startCall = std::max<uint64_t>(o.startCall, now() + 10000); }   // a call was stopped: the others think twice before they try
 void straightTo(const Ped& p, const Vector3& to, float speed, int ms) {  // the homes have no paths of the game: a straight line, the way VI Interiors walks its people; two values to a cell
     auto two = [](auto a, auto b) { uint32_t x, y; memcpy(&x, &a, 4); memcpy(&y, &b, 4); return uint64_t(y) << 32 | x; };
     vh::invoke<void>(0xB0E190742894A84Bull, p, two(to.x, to.y), two(to.z, 0), two(speed, ms), two(0, 40000.f), two(.5f, 0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0));
 }
-void quiet(Visit& v) { for (Resident& o : v.people) o.startCall = std::max<uint64_t>(o.startCall, now() + 10000); }   // a call was stopped: the others think twice before they try
+ways::At spot(const Vector3& v) { return {v.x, v.y, v.z}; }
+ways::Net netOf(const Home& h) {  // from the player's own VI Interiors
+    wchar_t dll[MAX_PATH] = L"", exe[MAX_PATH] = L""; GetModuleFileNameW(GetModuleHandleW(L"addon-packs.asi"), dll, MAX_PATH); GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    auto folder = [](std::wstring s) { return s.substr(0, s.find_last_of(L"\\/")); };
+    const std::wstring name(h.name, h.name + strlen(h.name));
+    for (const std::wstring& f : {folder(dll), folder(exe) + L"\\mods", folder(exe) + L"\\plugins", g_dir})
+        for (const std::wstring& file : {f + L"\\addon-packs\\people\\" + name + L".json", f + L"\\addon-packs\\recipes\\" + name + L".people.json"}) {
+            std::ifstream in(file.c_str(), std::ios::binary);
+            if (in) if (ways::Net n = ways::read(std::string(std::istreambuf_iterator<char>(in), {})); !n.empty()) return n;
+        }
+    return {};
+}
+void go(Resident& r, std::vector<ways::At> way) {
+    r.way = std::move(way); r.step = 0; r.legAt = 0; r.again = false;
+    if (!r.way.empty()) { PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, TRUE); TASK::CLEAR_PED_TASKS(r.ped, FALSE, FALSE); }   // else the game stops them to be startled
+    if (r.way.size() > 1 && ways::flat(r.way[0], spot(where(r.ped))) < .8f) r.step = 1;   // the first place is where they are
+}
+void stay(Resident& r) { if (!r.way.empty()) { r.way.clear(); PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, FALSE); } }
+bool walks(Resident& r, float speed) {  // the next bit of their way; false when there is none (any more)
+    if (r.way.empty()) return false;
+    const ways::At at = spot(where(r.ped));
+    if (ways::flat(at, r.way[r.step]) < .55f) { ++r.step; r.legAt = 0; }
+    if (r.step >= r.way.size()) { stay(r); return false; }
+    const ways::At& to = r.way[r.step]; const float d = ways::flat(at, to);
+    if (!r.legAt) r.closest = d, r.closerAt = now();
+    if (d < r.closest - .25f) r.closest = d, r.closerAt = now();
+    if (now() - r.closerAt > 1800) {
+        if (g_set.debug) logf("  sense: stuck on the way, step %zu, %.1f m to go", r.step, d);
+        if (r.again) { stay(r); return false; }
+        r.again = true; r.legAt = 0; r.closest = d; r.closerAt = now(); vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE);
+    }
+    if (!r.legAt || now() - r.legAt > 1200) { r.legAt = now(); straightTo(r.ped, {to.x, to.y, to.z}, speed, 6000); }
+    return true;
+}
+void getAway(Visit& v, Resident& r, bool outside) {  // out of the home, or else as far away in it as possible
+    const ways::At at = spot(where(r.ped)), you = spot(where(me()));
+    std::vector<ways::At> w;
+    r.leaving = false;
+    if (outside && !v.net.empty()) {
+        std::vector<ways::At> doors;
+        for (const Door* o : v.k->doors) doors.push_back({o->x, o->y, o->z + 1.f});
+        w = ways::out(v.net, at, &you, doors); r.leaving = !w.empty();
+    }
+    if (w.empty() && !v.net.empty()) w = ways::hide(v.net, at, you);
+    if (g_set.debug) logf("  sense: %s, %zu steps", r.leaving ? "runs out" : w.empty() ? "has no way" : "runs to hide", w.size());
+    if (w.empty()) TASK::TASK_FLEE_PED(r.ped, me(), 0, -1); else go(r, std::move(w));
+}
 bool stopped(const Resident& r) { return PED::IS_PED_RAGDOLL(r.ped); }  // knocked down: no call for now
 void police(Visit& v, int stars, const char* why, float later = 0) {
     if (!g_set.police) return;
@@ -272,7 +323,7 @@ void resident(Visit& v, Resident& r, float seconds) {
         // At gunpoint the game takes over: hands up, and it offers to rob them. Hands off until the gun is away.
         if (now() > r.heldUntil) logf("resident held up%s", r.onPhone ? ", the call is stopped" : "");
         if (r.onPhone) { vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); quiet(v); }
-        r.onPhone = false; r.dialled = 0; r.knows = 1; r.since = 0;
+        r.onPhone = false; r.dialled = 0; r.knows = 1; r.since = 0; stay(r);
         r.heldUntil = now() + 2500; r.startCall = now() + 12000;
         return;
     }
@@ -297,6 +348,7 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (r.since && now() - r.since > 900) {                                 // VI Interiors has let go: now what they are like
         r.since = 0;
         if (r.is == C::GivesUp || r.is == C::Fights || r.is == C::Armed) vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE);
+        if (r.is == C::Flees || r.is == C::Hides) getAway(v, r, r.is == C::Flees);
         if (r.is == C::GivesUp) TASK::TASK_COWER(r.ped, 90000, m, 0);   // hands up does nothing in this game
         if (r.is == C::Fights || r.is == C::Armed) {
             if (r.is == C::Armed) { arm(r); PED::SET_PED_ACCURACY(r.ped, 25); }
@@ -309,15 +361,31 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped) && !WEAPON::IS_PED_ARMED(r.ped, 4)) {   // left alone they take the stance two steps away and wait: up to the player, and then the game's own fight
         const Vector3 to = where(m);
         const bool clear = std::abs(to.z - where(r.ped).z) < 1.f && ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
-        if (r.chasing && (d < 1.25f || !clear || now() - r.chasing > 4000)) {
+        if (r.chasing && (d < 1.25f || (!clear && r.way.empty()) || now() - r.chasing > 9000)) {
             vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
-            r.chasing = 0; r.chaseAt = now() + (d < 1.25f ? 3500 : 1200);
-        } else if (d > 1.7f && d < 25.f && clear && now() > r.chaseAt) {
-            if (!r.chasing) { r.chasing = now(); TASK::CLEAR_PED_TASKS(r.ped, FALSE, FALSE); if (g_set.debug) logf("  sense: comes after the player, %.1f m", d); }
-            straightTo(r.ped, to, 2.f, 4000); r.chaseAt = now() + 500;       // and again, as the player moves
+            stay(r); r.chasing = 0; r.chaseAt = now() + (d < 1.25f ? 3500 : 1500);
+        } else if (d > 1.7f && d < 25.f && now() > r.chaseAt) {
+            const bool started = !r.chasing;
+            if (clear) {                                                        // straight at them, and again as they move
+                if (started || !r.way.empty()) TASK::CLEAR_PED_TASKS(r.ped, FALSE, FALSE);
+                stay(r); straightTo(r.ped, to, 2.f, 4000); r.chasing = started ? now() : r.chasing; r.chaseAt = now() + 500;
+            } else if (r.way.empty() && !v.net.empty()) {                       // through the home, over the net
+                go(r, ways::to(v.net, spot(where(r.ped)), spot(to)));
+                if (!r.way.empty()) r.chasing = now(); else r.chaseAt = now() + 3000;
+            }
+            if (started && r.chasing && g_set.debug) logf("  sense: comes after the player, %.1f m, %s", d, clear ? "sees them" : "through the home");
         }
+        if (!r.way.empty() && !walks(r, 2.f)) r.chaseAt = now() + 300;
     }
     draw(r);
+    if (r.is == C::Flees || r.is == C::Hides) {
+        const bool had = !r.way.empty();
+        if (had && !stopped(r) && !walks(r, 2.f)) {                             // there, or stuck
+            if (r.leaving) TASK::TASK_FLEE_PED(r.ped, m, 0, -1);                 // outside the game has paths of its own
+            else if (r.told) TASK::TASK_COWER(r.ped, 90000, m, 0);
+        }
+        if (!r.way.empty() && !r.onPhone && now() < r.startCall + 6000) return;  // first away, then the phone
+    }
     if (!rules::calls(r.is) || r.told || now() < r.startCall) return;
     for (const Resident& o : v.people) if (&o != &r && (o.onPhone || o.told)) return;   // one call is enough
     if (stopped(r)) {
@@ -326,13 +394,13 @@ void resident(Visit& v, Resident& r, float seconds) {
         return;
     }
     if (!r.onPhone) {
-        r.onPhone = true;
+        r.onPhone = true; stay(r);
         vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE);
         TASK::TASK_START_SCENARIO_IN_PLACE_HASH(r.ped, kPhone, -1, TRUE, 0, 0.f, FALSE);
         logf("resident calls, %.0f m away", d);
         if (g_set.messages && d < 40.f) say("Somebody in the house is calling the police.");
     }
-    if ((r.dialled += seconds) >= rules::kDial) { r.told = true; vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); TASK::TASK_FLEE_PED(r.ped, me(), 0, -1); police(v, 1, "a resident called"); }
+    if ((r.dialled += seconds) >= rules::kDial) { r.told = true; vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); if (r.leaving) TASK::TASK_FLEE_PED(r.ped, me(), 0, -1); else getAway(v, r, r.is == C::Flees); police(v, 1, "a resident called"); }
 }
 
 void broken(Visit& v) {  // the lock gave: broken open or picked?
@@ -383,7 +451,7 @@ void tick(float seconds) {
         const Known* best = nullptr; float bd = 35.f;
         for (const Known& k : g_homes) { const float d = inside == k.vi ? 0.f : std::min(apart(at, k.at[0], k.at[1], k.at[2]), toDoor(k, at)); if (d < bd) bd = d, best = &k; }
         if (!best) return;
-        g_v = std::make_unique<Visit>(); g_v->k = best; g_v->alarm.there = best->facts.alarm;
+        g_v = std::make_unique<Visit>(); g_v->k = best; g_v->net = netOf(*best->home); g_v->alarm.there = best->facts.alarm;
         g_v->wasLocked = g_vi.Locked && g_vi.Locked(best->vi) == 1;
         logf("near %s (kind %d, %s%s%s)", best->home->name, int(best->home->kind), g_v->wasLocked ? "locked" : "open", best->facts.pickOnly ? ", snap gun only" : "", best->facts.alarm ? ", alarm" : "");
     }
