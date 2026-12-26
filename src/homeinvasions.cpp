@@ -247,6 +247,10 @@ void loud(Visit& v, rules::Noise n, const Resident* only = nullptr) {
         logf("resident at %.1f m heard it, and finds out in %.1f s", m, in);
     }
 }
+void straightTo(const Ped& p, const Vector3& to, float speed, int ms) {  // the homes have no paths of the game: a straight line, the way VI Interiors walks its people; two values to a cell
+    auto two = [](auto a, auto b) { uint32_t x, y; memcpy(&x, &a, 4); memcpy(&y, &b, 4); return uint64_t(y) << 32 | x; };
+    vh::invoke<void>(0xB0E190742894A84Bull, p, two(to.x, to.y), two(to.z, 0), two(speed, ms), two(0, 40000.f), two(.5f, 0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0));
+}
 bool stopped(const Resident& r) { return PED::IS_PED_RAGDOLL(r.ped); }  // knocked down: no call for now
 void police(Visit& v, int stars, const char* why, float later = 0) {
     if (!g_set.police) return;
@@ -302,14 +306,14 @@ void resident(Visit& v, Resident& r, float seconds) {
         }
     }
     if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped)) {   // left alone they take the stance two steps away and wait: up to the player, and then the game's own fight
-        if (r.chasing ? d < 1.2f || now() - r.chasing > 5000 : false) {
+        const Vector3 to = where(m);
+        const bool clear = std::abs(to.z - where(r.ped).z) < 1.f && ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
+        if (r.chasing && (d < 1.25f || !clear || now() - r.chasing > 4000)) {
             vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
-            r.chasing = 0; r.chaseAt = now() + 3500;
-        } else if (!r.chasing && d > 1.8f && d < 25.f && now() > r.chaseAt) {
-            TASK::CLEAR_PED_TASKS(r.ped, FALSE, FALSE);                                      // else the fight goes on and nobody walks
-            TASK::TASK_GO_TO_ENTITY(r.ped, m, -1, .7f, 3.f);
-            if (g_set.debug) logf("  sense: comes after the player, %.1f m", d);
-            r.chasing = now();
+            r.chasing = 0; r.chaseAt = now() + (d < 1.25f ? 3500 : 1200);
+        } else if (d > 1.7f && d < 25.f && clear && now() > r.chaseAt) {
+            if (!r.chasing) { r.chasing = now(); TASK::CLEAR_PED_TASKS(r.ped, FALSE, FALSE); if (g_set.debug) logf("  sense: comes after the player, %.1f m", d); }
+            straightTo(r.ped, to, 2.f, 4000); r.chaseAt = now() + 500;       // and again, as the player moves
         }
     }
     draw(r);
