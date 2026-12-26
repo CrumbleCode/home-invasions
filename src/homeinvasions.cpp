@@ -251,6 +251,7 @@ void straightTo(const Ped& p, const Vector3& to, float speed, int ms) {  // the 
     auto two = [](auto a, auto b) { uint32_t x, y; memcpy(&x, &a, 4); memcpy(&y, &b, 4); return uint64_t(y) << 32 | x; };
     vh::invoke<void>(0xB0E190742894A84Bull, p, two(to.x, to.y), two(to.z, 0), two(speed, ms), two(0, 40000.f), two(.5f, 0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0));
 }
+void quiet(Visit& v) { for (Resident& o : v.people) o.startCall = std::max<uint64_t>(o.startCall, now() + 10000); }   // a call was stopped: the others think twice before they try
 bool stopped(const Resident& r) { return PED::IS_PED_RAGDOLL(r.ped); }  // knocked down: no call for now
 void police(Visit& v, int stars, const char* why, float later = 0) {
     if (!g_set.police) return;
@@ -270,7 +271,7 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (v.trespass && PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped) && !PED::IS_PED_IN_COMBAT(r.ped, m)) {
         // At gunpoint the game takes over: hands up, and it offers to rob them. Hands off until the gun is away.
         if (now() > r.heldUntil) logf("resident held up%s", r.onPhone ? ", the call is stopped" : "");
-        if (r.onPhone) vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE);
+        if (r.onPhone) { vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); quiet(v); }
         r.onPhone = false; r.dialled = 0; r.knows = 1; r.since = 0;
         r.heldUntil = now() + 2500; r.startCall = now() + 12000;
         return;
@@ -305,7 +306,7 @@ void resident(Visit& v, Resident& r, float seconds) {
             r.fightsFrom = now(); r.chaseAt = now() + 1500;
         }
     }
-    if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped)) {   // left alone they take the stance two steps away and wait: up to the player, and then the game's own fight
+    if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped) && !WEAPON::IS_PED_ARMED(r.ped, 4)) {   // left alone they take the stance two steps away and wait: up to the player, and then the game's own fight
         const Vector3 to = where(m);
         const bool clear = std::abs(to.z - where(r.ped).z) < 1.f && ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
         if (r.chasing && (d < 1.25f || !clear || now() - r.chasing > 4000)) {
@@ -320,7 +321,7 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (!rules::calls(r.is) || r.told || now() < r.startCall) return;
     for (const Resident& o : v.people) if (&o != &r && (o.onPhone || o.told)) return;   // one call is enough
     if (stopped(r)) {
-        if (r.onPhone) logf("call stopped at %.1f s", r.dialled);
+        if (r.onPhone) { logf("call stopped at %.1f s", r.dialled); quiet(v); }
         r.onPhone = false; r.dialled = 0; r.startCall = now() + 12000;
         return;
     }
