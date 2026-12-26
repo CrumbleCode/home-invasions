@@ -3,6 +3,7 @@
 // What the game has itself stays the game's: breaking a door open, the snap gun and its lock game, sneaking, picking things up, the bag they go
 // in, what they are worth, and the fences. This mod decides what lies in a home, what the people there notice and do, and who calls the police.
 #include <windows.h>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -46,15 +47,31 @@ void say(const char* text) {  // in the corner of the screen
 }
 
 // Sound: ViceHook's, at a place in the world. Older ones do not have it: then there are only the words on the screen.
+// Mods stand still while the menu of the game is open, and what plays would go on: a thread of its own ends it then, and the next look starts it again.
+std::atomic<int> g_playing{0}; std::atomic<uint64_t> g_beat{0}; std::atomic<int> g_cut{0};              // the sound that plays, and the last look of the mod
+DWORD WINAPI watchSound(LPVOID module) {
+    const auto stop = reinterpret_cast<BOOL (*)(int)>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "audioStop"));
+    while (int id = g_playing) {
+        if (stop && GetTickCount64() - g_beat > 900 && g_playing.compare_exchange_strong(id, 0)) { g_cut = stop(id) ? 1 : 2; break; }
+        Sleep(100);
+    }
+    FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
+}
 struct Sound {
-    int id = 0; float loudness = 0; bool hushed = false;
+    int id = 0; float loudness = 0, range = 0; bool hushed = false; std::wstring name; Vector3 at;
     template <class F> static F fn(const char* n) { return reinterpret_cast<F>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), n)); }
-    void stop() { static const auto f = fn<BOOL (*)(int)>("audioStop"); if (id && f) f(id); id = 0; }
-    void loop(const wchar_t* name, const Vector3& at, float range, float volume) {
+    void stop() { static const auto f = fn<BOOL (*)(int)>("audioStop"); if (id && f && g_playing.exchange(0)) f(id); id = 0; }
+    void loop(const std::wstring& what, const Vector3& place, float far_, float volume) {
         static const auto f = fn<int (*)(const wchar_t*, Vector3, float, float, BOOL)>("audioPlayAt");
         stop();
-        if (f && volume > 0) { loudness = volume; hushed = false; id = f((g_dir + L"\\HomeInvasions\\" + name).c_str(), at, range, volume, TRUE); logf("sound %ls: %d", name, id); }
+        if (!f || volume <= 0) return;
+        name = what; at = place; range = far_; loudness = volume; hushed = false; id = f((g_dir + L"\\HomeInvasions\\" + name).c_str(), at, range, volume, TRUE); logf("sound %ls: %d", name.c_str(), id);
+        if (id <= 0) return;
+        g_beat = GetTickCount64(); g_playing = id;
+        HMODULE self = nullptr; GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&watchSound), &self);   // stays loaded while the thread runs
+        if (const HANDLE h = CreateThread(nullptr, 0, watchSound, self, 0, nullptr)) CloseHandle(h); else FreeLibrary(self);
     }
+    void again() { if (id > 0 && !g_playing) { logf("the menu was open: the sound was off (%d)", int(g_cut)); id = 0; loop(std::wstring(name), at, range, loudness); } }   // the menu has closed
     void hush(bool quiet) {                                                // while the game is not in front
         static const auto f = fn<BOOL (*)(int, float)>("audioVolume");
         if (id && f && quiet != hushed) f(id, quiet ? 0.f : loudness), hushed = quiet;
@@ -70,7 +87,9 @@ void loadSettings() {
 }
 
 // ---- The game
-uint64_t now() { return GetTickCount64(); }
+uint64_t g_clock = GetTickCount64();
+uint64_t g_resumed = 0;                                                   // when the menu closed last
+uint64_t now() { return g_clock; }                                         // time in the game: the menu does not count
 bool exists(const Entity& e) { return ENTITY::DOES_ENTITY_EXIST(e); }
 Vector3 where(const Entity& e) { return ENTITY::GET_ENTITY_COORDS(e, TRUE); }
 float apart(const Vector3& a, float x, float y, float z) { return std::sqrt((a.x - x) * (a.x - x) + (a.y - y) * (a.y - y) + (a.z - z) * (a.z - z)); }
@@ -153,12 +172,13 @@ bool findHomes() {
 struct Resident {
     Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false;
     float dialled = 0; uint64_t since = 0, startCall = 0, logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
+    uint64_t fightsFrom = 0, chaseAt = 0, chasing = 0;                      // with bare hands: when to come after the player again, and since when
 };
 struct Thing { Object prop; int item; bool taken = false; };
 struct Visit {
     const Known* k = nullptr;
     bool wasLocked = false, open = false, inside = false, out = false, trespass = false, stocked = false, scouted = false;
-    std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; bool beeped = false, loud = false; uint64_t loudAt = 0; Sound sound;
+    std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; bool beeped = false, loud = false; uint64_t loudAt = 0, brokeAt = 0; Sound sound;
     int taken = 0, worth = 0; uint64_t atDoor = 0, began = now();
 };
 std::unique_ptr<Visit> g_v;
@@ -216,9 +236,9 @@ void draw(Resident& r) {
     else if (now() > r.drawUntil) { r.drawUntil = 0; logf("the gun never came"); }
 }
 bool asleep(const Resident& r) { return r.knows < rules::kUneasy && PED::IS_PED_USING_SCENARIO_HASH(r.ped, kAsleep); }
-void loud(Visit& v, rules::Noise n) {
+void loud(Visit& v, rules::Noise n, const Resident* only = nullptr) {
     rules::Dice d{now()};
-    for (Resident& r : v.people) if (!r.acted && exists(r.ped)) {
+    for (Resident& r : v.people) if (!r.acted && exists(r.ped) && (!only || only == &r)) {
         const float m = apart(where(r.ped), where(me())), in = rules::findsOut(n, m, asleep(r), d.roll());
         r.knows = std::max(r.knows, std::min(.95f, rules::wake(n, m)));
         if (in <= 0) continue;
@@ -231,6 +251,7 @@ bool stopped(const Resident& r) { return PED::IS_PED_RAGDOLL(r.ped); }  // knock
 void police(Visit& v, int stars, const char* why, float later = 0) {
     if (!g_set.police) return;
     if (PLAYER::GET_MAX_WANTED_LEVEL() <= 0) return logf("%s, but another mod keeps the police away", why);
+    if (g_police.at && apart(g_police.to, where(v.k)) > 60.f) g_police = {};   // a call from another home: that is where they go now
     const bool first = !g_police.at;
     g_police.stars = std::max(g_police.at ? g_police.stars : 0, stars);
     if (!g_police.at) g_police.at = now() + uint64_t((rules::kPoliceAfterCall + later) * 1000), g_police.to = where(v.k);
@@ -277,6 +298,18 @@ void resident(Visit& v, Resident& r, float seconds) {
             for (int f : {7, 43, 46}) PED::SET_PED_COMBAT_ATTRIBUTES(r.ped, f, TRUE);   // fights on, and does not run from it
             PED::SET_PED_FLEE_ATTRIBUTES(r.ped, 0, FALSE);
             vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
+            r.fightsFrom = now(); r.chaseAt = now() + 1500;
+        }
+    }
+    if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped)) {   // left alone they take the stance two steps away and wait: up to the player, and then the game's own fight
+        if (r.chasing ? d < 1.2f || now() - r.chasing > 5000 : false) {
+            vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
+            r.chasing = 0; r.chaseAt = now() + 3500;
+        } else if (!r.chasing && d > 1.8f && d < 25.f && now() > r.chaseAt) {
+            TASK::CLEAR_PED_TASKS(r.ped, FALSE, FALSE);                                      // else the fight goes on and nobody walks
+            TASK::TASK_GO_TO_ENTITY(r.ped, m, -1, .7f, 3.f);
+            if (g_set.debug) logf("  sense: comes after the player, %.1f m", d);
+            r.chasing = now();
         }
     }
     draw(r);
@@ -301,7 +334,7 @@ void broken(Visit& v) {  // the lock gave: broken open or picked?
     v.open = v.trespass = true;
     const bool ran = g_ranAt && now() - g_ranAt < 2500;                     // with the snap gun one stands still for longer than that
     logf("%s: %s", v.k->home->name, ran ? "door broken open" : "lock picked");
-    if (ran) loud(v, rules::Noise::DoorBroken);
+    if (ran) loud(v, rules::Noise::DoorBroken), v.brokeAt = now();
     if (g_set.alarms) v.alarm.opened();
 }
 void scout(Visit& v) {  // standing still at the door
@@ -357,13 +390,17 @@ void tick(float seconds) {
         for (int i = 0; i < n; ++i) {
             Ped p{}; static_assert(sizeof p == sizeof there[i]); memcpy(&p, &there[i], sizeof p);
             bool known = false; for (const Resident& r : v.people) known = known || memcmp(&r.ped, &p, sizeof p) == 0;
-            if (!known) { Resident r; r.ped = p; r.is = g_set.everybody >= 0 ? rules::Character(g_set.everybody % 5) : rules::characterOf(*v.k->home, int(v.people.size())); v.people.push_back(r); }
+            if (!known) { Resident r; r.ped = p; r.is = g_set.everybody >= 0 ? rules::Character(g_set.everybody % 5) : rules::characterOf(*v.k->home, int(v.people.size())); v.people.push_back(r);
+                if (v.loud) loud(v, rules::Noise::AlarmLoud, &v.people.back());                              // somebody the game brings in only now was there all along
+                else if (v.brokeAt && now() - v.brokeAt < 60000) loud(v, rules::Noise::DoorBroken, &v.people.back());
+            }
         }
     }
     if (v.wasLocked && !v.open && (v.inside || g_vi.Locked(v.k->vi) == 0)) broken(v);  // inside a locked home, whichever way: a burglar
     if (!v.stocked && (v.inside || v.open)) stock(v);
     if (v.inside && !v.trespass && (night() || v.taken)) { v.trespass = true; logf("trespassing in %s", v.k->home->name); }
-    for (Thing& t : v.things) if (!t.taken && !exists(t.prop)) {
+    const bool settled = !g_resumed || now() - g_resumed > 8000;             // a save that loads takes everything away: nobody stole that
+    for (Thing& t : v.things) if (settled && !t.taken && !exists(t.prop)) {
         t.taken = true; ++v.taken; v.worth += rules::kItem[t.item].worth; logf("taken: %s", rules::kItem[t.item].name);
     }
     for (size_t i = 0; i < v.people.size(); ++i) resident(v, v.people[i], seconds);
@@ -376,6 +413,7 @@ void tick(float seconds) {
         }
         if (v.loud && now() - v.loudAt > 120000) v.sound.stop();              // it has made its point
         DWORD front = 0; GetWindowThreadProcessId(GetForegroundWindow(), &front);
+        v.sound.again();
         v.sound.hush(front != GetCurrentProcessId());
     }
     scout(v);
@@ -387,13 +425,21 @@ void script() {
         scriptWait(3000);
     }
     if (g_vi.Api() < 3) say("Home Invasions: update VI Interiors to 0.7.1-win.11 or newer for the homes that only a snap gun opens.");
-    uint64_t last = now(), saved = now(); int gone = 0;                    // for how many looks there was no player: a save loads
+    uint64_t last = GetTickCount64(), saved = now(); int gone = 0; Vector3 place{};      // for how many looks there was no player: a save loads
     for (;;) {
         scriptWait(100);
-        const uint64_t t = now(); const float seconds = std::min(1.f, float(t - last) / 1000.f); last = t;
+        const uint64_t before = last; const Vector3 stood = place;
+        const uint64_t real = GetTickCount64(), passed = std::min<uint64_t>(1000, real - last); last = g_beat = real;
+        const uint64_t t = g_clock += passed; const float seconds = float(passed) / 1000.f;
         const Ped m = me();
         if (!exists(m)) { if (++gone == 20) { if (g_v) for (Thing& o : g_v->things) remove(o.prop); g_v.reset(); g_police = {}; } continue; }
         gone = 0;
+        place = where(m);
+        if (real - before > 1500) g_resumed = now();
+        if (g_resumed && now() - g_resumed < 20000 && apart(place, stood) > 40.f) {   // somewhere else at once, just after the menu: a save was loaded, none of it happened
+            if (g_v) for (Thing& o : g_v->things) remove(o.prop);
+            g_v.reset(); g_police = {}; g_ranAt = g_resumed = 0; logf("a save was loaded"); continue;
+        }
         if (ENTITY::IS_ENTITY_DEAD(m)) { leave(); g_police = {}; continue; }
         if (g_set.debug) { static uint64_t next = 0; if (t > next) next = t + 2000, loadSettings(); }
         g_book.minutes += seconds / 60.;
