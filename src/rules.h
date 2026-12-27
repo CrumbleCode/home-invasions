@@ -22,11 +22,10 @@ inline uint64_t hashOf(const char* name) { uint64_t h = 1469598103934665603ull; 
 // bag it gives for that. worth: what the game's own counter said on 2026-12-26 (LMB); for cash the middle of what was seen.
 // guess: not measured yet.
 struct Item { const char* name; const char* model; int worth; bool guess; };
-enum : int { CashClip, CashEnvelope, CashRoll, Jewels, Bills, BillsBig, Weed, Shrooms, Pills, Crystal, Ecstasy, Coke, kItems };
+enum : int { CashClip, CashEnvelope, CashRoll, Jewels, Weed, Shrooms, Pills, Crystal, Ecstasy, Coke, kItems };
 inline const Item kItem[kItems] = {
     {"cash clip", "prop_am_com_cash_clip_pocket_01a", 44, false}, {"cash envelope", "prop_am_com_cash_envelope_pocket_01a", 71, false},
     {"cash roll", "prop_am_com_cash_roll_pocket_01a", 88, false}, {"jewelry", "prop_am_com_gems_bagged_01a", 300, false},
-    {"marked bills", "0xCD618C56171950A2", 500, false}, {"marked bills, a stack", "prop_am_com_cash_strap_bagged_01a", 1000, false},
     {"weed", "prop_am_com_drugs_weed_bagged_01a", 150, false}, {"shrooms", "prop_am_com_drugs_mushrooms_bagged_01a", 150, false},
     {"pills", "prop_am_com_drugs_pharma_bagged_01a", 260, false}, {"crystal", "prop_am_com_drugs_meth_bagged_01a", 280, false},
     {"ecstasy", "prop_am_com_drugs_ecstacy_bagged_01a", 330, false}, {"cocaine", "prop_am_com_drugs_coke_bagged_01a", 400, false}};
@@ -42,7 +41,7 @@ inline const KindRules& of(Kind k) {
     static const KindRules t[] = {
         /* Plain  */ {1, 3, 450, .04f, .06f, .00f, {{CashClip, 40}, {CashEnvelope, 28}, {CashRoll, 14}, {Jewels, 14}, {Weed, 4}}},
         /* Rich   */ {3, 5, 1400, .65f, .08f, 1.00f, {{CashEnvelope, 16}, {CashRoll, 24}, {Jewels, 56}, {Coke, 4}}},
-        /* Shady  */ {1, 4, 1100, .30f, .20f, .35f, {{CashClip, 20}, {CashRoll, 22}, {Bills, 24}, {BillsBig, 3}, {Pills, 9}, {Ecstasy, 6}, {Coke, 6}, {Weed, 10}}},
+        /* Shady  */ {2, 5, 1100, .30f, .20f, .35f, {{CashClip, 12}, {CashEnvelope, 10}, {CashRoll, 34}, {Pills, 12}, {Ecstasy, 9}, {Coke, 9}, {Weed, 12}, {Jewels, 2}}},
         /* Remote */ {1, 3, 420, .00f, .28f, .00f, {{CashClip, 50}, {CashEnvelope, 20}, {Weed, 16}, {Shrooms, 6}, {Crystal, 6}, {Jewels, 2}}},
     };
     return t[int(k)];
@@ -81,6 +80,7 @@ inline Character characterOf(const Home& h, int person) {
     const float rest = (at - armed) / (1.f - armed);
     return rest < .34f ? Character::Flees : rest < .62f ? Character::Hides : rest < .84f ? Character::GivesUp : Character::Fights;
 }
+constexpr float kOnTheSpot = .45f;            // how often somebody the burglar does not see picks up the phone right there, and does not run first
 constexpr bool calls(Character c) { return c == Character::Flees || c == Character::Hides; }
 
 // What somebody has noticed: 0 nothing, from kUneasy on they go and look, at 1 they know.
@@ -105,7 +105,7 @@ inline float findsOut(Noise n, float metres, bool asleep, float roll) {
 }
 
 // ---- The call and the alarm.
-constexpr float kDial = 7.f;                  // seconds with the phone before the police know; a threat or a blow stops it
+constexpr float kDial = 15.f;                 // seconds with the phone before the police know; a threat or a blow stops it
 constexpr float kPoliceAfterCall = 25.f;      // and before they are sent
 struct Alarm {
     bool there = false, on = false, called = false;

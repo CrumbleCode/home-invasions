@@ -182,8 +182,9 @@ bool findHomes() {
 
 // ---- One home at a time: the one the player is at.
 struct Resident {
-    Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false;
-    float dialled = 0; uint64_t since = 0, startCall = 0, logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
+    Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false, onTheSpot = false;
+    float dialled = 0; uint64_t since = 0, startCall = 0, speaks = 0;
+    uint64_t logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
     uint64_t fightsFrom = 0, chaseAt = 0, chasing = 0, nearerAt = 0, roundUntil = 0; float nearest = 0; ways::At goal;   // with bare hands: when to come after the player again, since when, and when to go round what is in the way
     std::vector<ways::At> way; size_t step = 0; uint64_t legAt = 0, closerAt = 0; float closest = 0; bool leaving = false, again = false;   // the way they go, and if it is out of the home
 };
@@ -231,13 +232,25 @@ void takeOver(Resident& r) {  // VI Interiors leaves somebody alone for good onc
     TASK::TASK_FLEE_PED(r.ped, me(), 0, -1);
     r.since = now();
 }
+bool speak(const Ped& p, uint32_t line) {  // a line of the game, in their own voice: the request as the game's own scripts fill it
+    const uint64_t q[] = {0, 0, line, 0xA7D938A5FFFFFFFFull, 0x400000000ull, 2, 0, 0, 0x0001010100000002ull, 0};
+    return vh::invoke<bool>(0xD72BDB9D71FB0122ull, p, reinterpret_cast<uint64_t>(q));
+}
+void quiet(Visit& v) { for (Resident& o : v.people) o.startCall = std::max<uint64_t>(o.startCall, now() + 10000); }   // a call was stopped: the others think twice before they try
+void callStopped(Visit& v, Resident& r) {
+    if (g_set.messages) say("You stopped the call.");
+    quiet(v); r.onPhone = false; r.dialled = 0;
+}
 void act(Resident& r) {
     using C = rules::Character;
     r.acted = true;
     static const char* const names[] = {"flees", "hides and calls", "gives up", "fights", "is armed"};
     logf("resident %s", names[int(r.is)]);
     takeOver(r);
-    if (rules::calls(r.is)) r.startCall = std::max<uint64_t>(r.startCall, now() + (r.is == C::Flees ? 6000 : 2500));
+    if (!rules::calls(r.is)) return;
+    rules::Dice dice{now()};
+    r.onTheSpot = apart(where(r.ped), where(me())) > 4.f && !ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, me(), FALSE, FALSE) && dice.chance(rules::kOnTheSpot);
+    r.startCall = std::max<uint64_t>(r.startCall, now() + (r.onTheSpot ? 2000 : r.is == C::Flees ? 6000 : 2500));
 }
 void arm(Resident& r) {                                                    // the gun is there some frames later: see draw()
     if (!giveWeapon(r.ped, kPistol)) vh::invoke<int>(VISE_GIVE, r.ped, uint64_t(kPistol), uint64_t(1), uint64_t(2));
@@ -260,7 +273,6 @@ void loud(Visit& v, rules::Noise n, const Resident* only = nullptr) {
         logf("resident at %.1f m heard it, and finds out in %.1f s", m, in);
     }
 }
-void quiet(Visit& v) { for (Resident& o : v.people) o.startCall = std::max<uint64_t>(o.startCall, now() + 10000); }   // a call was stopped: the others think twice before they try
 void straightTo(const Ped& p, const Vector3& to, float speed, int ms) {  // the homes have no paths of the game: a straight line, the way VI Interiors walks its people; two values to a cell
     auto two = [](auto a, auto b) { uint32_t x, y; memcpy(&x, &a, 4); memcpy(&y, &b, 4); return uint64_t(y) << 32 | x; };
     vh::invoke<void>(0xB0E190742894A84Bull, p, two(to.x, to.y), two(to.z, 0), two(speed, ms), two(0, 40000.f), two(.5f, 0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0));
@@ -325,14 +337,14 @@ void police(Visit& v, int stars, const char* why, float later = 0) {
 }
 void resident(Visit& v, Resident& r, float seconds) {
     using C = rules::Character;
-    if (!exists(r.ped) || ENTITY::IS_ENTITY_DEAD(r.ped)) { r.onPhone = false; return; }   // and somebody else may call
+    if (!exists(r.ped) || ENTITY::IS_ENTITY_DEAD(r.ped)) { if (r.onPhone) callStopped(v, r); return; }   // and somebody else may call
     const Ped m = me();
     const float d = apart(where(r.ped), where(m));
     if (v.trespass && PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped) && !PED::IS_PED_IN_COMBAT(r.ped, m)) {
         // At gunpoint the game takes over: hands up, and it offers to rob them. Hands off until the gun is away.
         if (now() > r.heldUntil) logf("resident held up%s", r.onPhone ? ", the call is stopped" : "");
-        if (r.onPhone) { vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); quiet(v); }
-        r.onPhone = false; r.dialled = 0; r.knows = 1; r.since = 0; stay(r);
+        if (r.onPhone) { vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); callStopped(v, r); }
+        r.dialled = 0; r.knows = 1; r.since = 0; stay(r);
         r.heldUntil = now() + 2500; r.startCall = now() + 12000;
         return;
     }
@@ -357,7 +369,8 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (r.since && now() - r.since > 900) {                                 // VI Interiors has let go: now what they are like
         r.since = 0;
         if (r.is == C::GivesUp || r.is == C::Fights || r.is == C::Armed) vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE);
-        if (r.is == C::Flees || r.is == C::Hides) getAway(v, r, r.is == C::Flees);
+        if (r.onTheSpot) vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE);
+        else if (r.is == C::Flees || r.is == C::Hides) getAway(v, r, r.is == C::Flees);
         if (r.is == C::GivesUp) TASK::TASK_COWER(r.ped, 90000, m, 0);   // hands up does nothing in this game
         if (r.is == C::Fights || r.is == C::Armed) {
             if (r.is == C::Armed) { arm(r); PED::SET_PED_ACCURACY(r.ped, 25); }
@@ -406,8 +419,8 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (!rules::calls(r.is) || r.told || now() < r.startCall) return;
     for (const Resident& o : v.people) if (&o != &r && (o.onPhone || o.told)) return;   // one call is enough
     if (stopped(r)) {
-        if (r.onPhone) { logf("call stopped at %.1f s", r.dialled); quiet(v); }
-        r.onPhone = false; r.dialled = 0; r.startCall = now() + 12000;
+        if (r.onPhone) { logf("call stopped at %.1f s", r.dialled); callStopped(v, r); }
+        r.dialled = 0; r.startCall = now() + 12000;
         return;
     }
     if (!r.onPhone) {
@@ -415,9 +428,21 @@ void resident(Visit& v, Resident& r, float seconds) {
         vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE);
         TASK::TASK_START_SCENARIO_IN_PLACE_HASH(r.ped, kPhone, -1, TRUE, 0, 0.f, FALSE);
         logf("resident calls, %.0f m away", d);
-        if (g_set.messages && d < 40.f) say("Somebody in the house is calling the police.");
+        if (g_set.messages && d < 40.f) {
+            const float up = where(r.ped).z - where(m).z; const bool seen = ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
+            say(up > 2.f ? "Somebody upstairs is calling the police. Stop them." : up < -2.f ? "Somebody downstairs is calling the police. Stop them." : seen ? "They are calling the police. Stop them." : "Somebody in another room is calling the police. Stop them.");
+        }
+        r.speaks = now() + 1200;
     }
-    if ((r.dialled += seconds) >= rules::kDial) { r.told = true; vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); if (r.leaving) TASK::TASK_FLEE_PED(r.ped, me(), 0, -1); else getAway(v, r, r.is == C::Flees); police(v, 1, "a resident called"); }
+    if (now() >= r.speaks) {                                                // heard from where they are
+        // Not every voice has every line, and the game refuses some: the first that it takes. SHOCKED_HIGH, FRIGHTENED_HIGH, SHOCKED_MED, FRIGHTENED_MED, CURSE_HIGH, CURSE_MED (all GENERIC_)
+        static constexpr uint32_t kLines[] = {0x3780E306u, 0xCC882343u, 0x7F1A575Au, 0x5826C8E7u, 0xD24FF087u, 0xE49E566Bu};
+        uint32_t line = 0; bool said = false; const int from = int(r.dialled / 3.5f) % 2;
+        for (int i = 0; i < 6 && !said; ++i) said = speak(r.ped, line = kLines[(from + i) % 6]);
+        r.speaks = now() + (said ? 3500 : 1500);
+        if (g_set.debug) logf("  sense: on the phone %.1f s, %.1f m, seen %d, aimed at %d, says %08X %d", r.dialled, d, ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE), PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped), line, said);
+    }
+    if ((r.dialled += seconds) >= rules::kDial) { r.told = true; r.onPhone = false; vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); if (r.leaving) TASK::TASK_FLEE_PED(r.ped, me(), 0, -1); else getAway(v, r, r.is == C::Flees); police(v, 1, "a resident called"); }
 }
 
 void broken(Visit& v) {  // the lock gave: broken open or picked?
