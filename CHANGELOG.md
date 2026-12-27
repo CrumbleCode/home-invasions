@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not released)
+## 0.2.0
 
 - **Every home has a mood of its own.** In one they are terrified and dive into a corner, in the next they run for it, somewhere else one stands up for the others, and some homes are full of hotheads. New: people who shout at you first, and come at you when you stay too long.
 - **Nerve.** Somebody timid gives up when a gun comes out in a fight, somebody brave does not. When you find somebody in hiding they may stay put, make a run for it, or lash out. When a shot falls or somebody dies, some lose their nerve.

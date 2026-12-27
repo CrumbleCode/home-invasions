@@ -22,11 +22,11 @@ Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors,
   <img src="docs/screenshots/door.jpg" alt="At a locked door: use the snap gun, or break it open" width="49%">
   <img src="docs/screenshots/loot.jpg" alt="Cash on a bedside table, with the loot bag on" width="49%">
   <img src="docs/screenshots/resident.jpg" alt="A resident with his hands up while somebody else calls the police" width="49%">
-  <img src="docs/screenshots/alarm.jpg" alt="The alarm goes off while the bag fills" width="49%">
+  <img src="docs/screenshots/alarm.jpg" alt="The alarm box on the wall by the door, with the button to switch it off" width="49%">
 </p>
 
 ## You need
-- VI Interiors 0.7.1-win.11 or newer. Most homes are in its addition "141 More Homes"; the mod uses the ones you have
+- VI Interiors 0.7.1-win.11 or newer; from 0.7.1-win.13 on there are also homes where nobody is in. Most homes are in its addition "141 More Homes"; the mod uses the ones you have
 - VISE
 
 ## Settings
