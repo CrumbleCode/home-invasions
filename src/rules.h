@@ -71,6 +71,23 @@ inline int worthOf(const std::vector<int>& things) { int w = 0; for (int i : thi
 struct Facts { bool alarm, pickOnly; };
 inline Facts facts(const Home& h) { Dice d{hashOf(h.name)}; const KindRules& r = of(h.kind); Facts f; f.alarm = d.chance(r.alarm); f.pickOnly = d.chance(r.pickOnly); return f; }
 
+// ---- When nobody is home: every home its own rhythm, the same for everybody, so that watching a home pays. day counts on from any start.
+struct Rhythm { bool work; int leaves, back, freeDay; int outOn; int outFrom, outTo; int tripEvery, tripAt, tripDays; };
+inline Rhythm rhythmOf(const Home& h) {
+    Dice d{hashOf(h.name) ^ 0xA24BAED4963EE407ull}; Rhythm r{};
+    r.work = d.chance(h.kind == Kind::Plain ? .55f : h.kind == Kind::Rich ? .60f : .25f);   // everybody out by day: work, school
+    r.leaves = d.between(7, 9); r.back = d.between(15, 18); r.freeDay = d.between(0, 6);        // two days a week they stay in
+    r.outOn = d.between(0, 6); r.outFrom = d.between(18, 20); r.outTo = d.between(22, 23);      // one evening a week out
+    r.tripEvery = d.between(12, 24); r.tripAt = d.between(0, r.tripEvery - 1); r.tripDays = d.chance(h.kind == Kind::Rich ? .6f : .2f) ? d.between(2, 3) : 0;
+    return r;
+}
+inline bool nobodyIn(const Rhythm& r, int day, int hour) {
+    const int week = day % 7;
+    if ((day + r.tripAt) % r.tripEvery < r.tripDays) return true;                            // away for a few days
+    if (r.work && week != r.freeDay && week != (r.freeDay + 1) % 7 && hour >= r.leaves && hour < r.back) return true;
+    return week == r.outOn && hour >= r.outFrom && hour < r.outTo;
+}
+
 // ---- Residents: each their own character, always the same.
 enum class Character { Flees, Hides, GivesUp, Fights, Armed };
 inline Character characterOf(const Home& h, int person) {
