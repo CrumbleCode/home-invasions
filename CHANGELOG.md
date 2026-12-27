@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- **More to take, and more kinds of it.** Loose cash, bills, piles, thin and fat clips, rolls and envelopes, jewels, and more kinds of drugs. A home seldom has the same thing twice. An ordinary home has 2 to 4 things now, a rich one 4 to 7.
+- **It lies in more places:** on beds and sofas, bookshelves, washing machines and tool chests too, not only on tables and drawers.
+- **Hands on the alarm box.** You step up to it and press the keys, instead of standing next to it. Walk away and you let go.
+- **A stranger in an open home is noticed.** By day some homes are not locked. The people there say something when they see you, and when you stay you are a burglar. Before, they took no notice until you stole something.
+- Ready for the next version of VI Interiors, in which residents behave differently: that one needs Home Invasions 0.3.0 or newer.
+
 ## 0.2.0
 
 - **Every home has a mood of its own.** In one they are terrified and dive into a corner, in the next they run for it, somewhere else one stands up for the others, and some homes are full of hotheads. New: people who shout at you first, and come at you when you stay too long.

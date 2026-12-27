@@ -10,10 +10,11 @@ Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors,
 
 ## What it does
 - **Getting in is the game's own.** Run at the door to break it open, loudly, or use the snap gun, quietly. The richest homes only give way to the snap gun.
-- **What you find lies there for real:** on bedside tables, desks and dressers. You pick it up with the game's own button and it goes in the game's own bag. Jewels in rich homes, more cash and drugs in shady ones, a little of that now and then out in the country. It is the game's own loot, so what a fence pays for it is up to the game; pawn shops only take collectibles.
+- **What you find lies there for real:** on tables, dressers, bookshelves, beds and sofas. You pick it up with the game's own button and it goes in the game's own bag. Cash of all kinds and now and then a jewel in ordinary homes, many jewels in rich ones, more cash and drugs in shady ones, a little of that out in the country. It is the game's own loot, so what a fence pays for it is up to the game; pawn shops only take collectibles.
 - **Every home is different, and so are its people.** Some are terrified and hide, some run, some shout at you and then come at you, some fight at once, a few are armed. A gun stops the timid ones, not the brave. They hear you, unless you sneak. They see you, unless you stay out of sight. At night most are asleep.
 - **No stars until somebody calls,** and that does not happen in every home. You can hear them, and a call takes twenty seconds. Aim at the caller, or knock them down, and it stops.
-- **Alarms** in rich and shady homes: first the box beeps, then the siren goes, then the police know. The box hangs by the door: get to it in time and switch it off.
+- **Alarms** in rich and shady homes: first the box beeps, then the siren goes, then the police know. The box hangs by the door: get to it in time and switch it off. It takes a few seconds with both hands.
+- **Some homes are open by day.** You can walk in, but the people there do not know you, and when you stay they treat you as a burglar.
 - **Sometimes nobody is home.** Every home has its own rhythm, so it pays to watch one first (with VI Interiors 0.7.1-win.13 or newer).
 - **Stand still at a door** for a moment to notice what you can: who is in, an alarm box, a door that will not give.
 - A home you emptied stays empty for about a week in the game.
@@ -26,7 +27,7 @@ Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors,
 </p>
 
 ## You need
-- VI Interiors 0.7.1-win.11 or newer; from 0.7.1-win.13 on there are also homes where nobody is in. Most homes are in its addition "141 More Homes"; the mod uses the ones you have
+- VI Interiors 0.7.1-win.11 or newer; from 0.7.1-win.13 on there are also homes where nobody is in. Most homes are in its addition "147 More Homes"; the mod uses the ones you have
 - VISE
 
 ## Settings
