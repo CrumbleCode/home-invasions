@@ -43,5 +43,19 @@ int main() {
     CHECK(findsOut(Noise::DoorBroken, 3, false, .5f) < findsOut(Noise::DoorBroken, 3, true, .5f) && findsOut(Noise::DoorBroken, 25, false, 0) == 0 && findsOut(Noise::DoorBroken, 0, false, 0) >= 3);
     Alarm al; al.there = true; CHECK(!al.tick(99)); al.opened(); int told = 0; for (int i = 0; i < 1000; ++i) { told += al.tick(.1f); if (i == 50) CHECK(!al.loud()); if (i == 200) CHECK(al.loud()); } CHECK(told == 1);
     Alarm none; none.opened(); CHECK(!none.tick(1000));
+    // Nobody home: over a hundred days, how many homes are empty at each hour? Never all, and at night hardly any. And every home is in at some time.
+    const char* parts[] = {"noon", "evening (20)", "night (3)"}; const int hours[] = {12, 20, 3}; float share[3][4]{}; int never = 0, always = 0, all = 0, longest = 0;
+    for (const Home& h : kHomes) {
+        const Rhythm r = rhythmOf(h); int away = 0, run = 0; ++all;
+        for (int day = 0; day < 100; ++day) for (int hour = 0; hour < 24; ++hour) {
+            const bool a_ = nobodyIn(r, day, hour); away += a_; run = a_ ? run + 1 : 0; longest = std::max(longest, run);
+            for (int p = 0; p < 3; ++p) if (hour == hours[p]) share[p][int(h.kind)] += a_ ? 1.f : 0.f;
+        }
+        never += !away; always += away > 100 * 24 * 7 / 10;
+    }
+    for (int p = 0; p < 3; ++p) { printf("nobody in, %-13s", parts[p]); for (int k = 0; k < 4; ++k) printf(" %s %2.0f%%", names[k], share[p][k] / float(count[k])); printf("\n"); }
+    printf("longest away %d hours; never away %d of %d homes, mostly away %d\n", longest, never, all, always);
+    CHECK(always == 0 && longest <= 24 * 4);
+    CHECK(share[2][0] / float(count[0]) < 8 && share[0][0] / float(count[0]) > 25 && share[0][0] / float(count[0]) < 55);
     printf(bad ? "%d FAILED\n" : "all good\n", bad); return bad != 0;
 }

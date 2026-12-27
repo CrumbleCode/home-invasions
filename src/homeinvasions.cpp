@@ -4,6 +4,7 @@
 // in, what they are worth, and the fences. This mod decides what lies in a home, what the people there notice and do, and who calls the police.
 #include <windows.h>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -148,10 +149,11 @@ struct Known { int vi; const Home* home; const Places* places; float at[3]; rule
 std::vector<Known> g_homes;
 ViInteriors g_vi{};
 using LockAsFn = int(WINAPI*)(int, int);
-LockAsFn g_lockAs = nullptr;
+LockAsFn g_lockAs = nullptr, g_away = nullptr;   // g_away: a later VI Interiors; the people of a home are not brought in while it is 1
 bool findHomes() {
     if (!ViInteriorsFind(&g_vi) || g_vi.Count() <= 0) return false;
     g_lockAs = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorLockAs"));
+    g_away = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorPeopleAway"));
     std::map<std::string, const Home*> by;
     for (const Home& h : kHomes) by[h.name] = &h;
     int picks = 0;
@@ -203,6 +205,19 @@ Vector3 where(const Known* k) { Vector3 p; p.x = k->at[0]; p.y = k->at[1]; p.z =
 uint64_t g_ranAt = 0;  // when the player last ran: a broken lock tells it up to a second late
 bool night() { const int h = CLOCK::GET_CLOCK_HOURS(); return h >= 23 || h < 7; }
 
+int today() {  // days that count on, over the end of a month
+    using namespace std::chrono;
+    const year_month_day d{year{CLOCK::GET_CLOCK_YEAR()}, month{unsigned(CLOCK::GET_CLOCK_MONTH() + 1)}, day{unsigned(CLOCK::GET_CLOCK_DAY_OF_MONTH())}};
+    return d.ok() ? std::max(0, int(sys_days{d}.time_since_epoch().count())) : 0;
+}
+void whoIsOut() {  // tells VI Interiors which people are out now; who is in already stays until the player is far
+    static int last = -1;
+    const int hour = CLOCK::GET_CLOCK_HOURS(), day = today(), at = day * 24 + hour;
+    if (!g_away || at == last) return;
+    last = at; int out = 0;
+    for (const Known& k : g_homes) { const bool a = g_set.residents && rules::nobodyIn(rules::rhythmOf(*k.home), day, hour); g_away(k.vi, a); out += a; }
+    if (g_set.debug) logf("%d:00, nobody in at %d of %zu homes", hour, out, g_homes.size());
+}
 void stock(Visit& v) {
     v.stocked = true;
     if (g_book.empty(v.k->home->name)) return logf("%s: emptied before", v.k->home->name);
@@ -559,6 +574,7 @@ void script() {
         if (g_set.debug) { static uint64_t next = 0; if (t > next) next = t + 2000, loadSettings(); }
         g_book.minutes += seconds / 60.;
         if (t - saved > 300000) { saved = t; g_book.save(); }
+        whoIsOut();
         tick(seconds);
     }
 }
