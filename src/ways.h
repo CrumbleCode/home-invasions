@@ -78,6 +78,15 @@ inline std::vector<At> way(const Net& n, const Reach& r, int to) {  // small ste
     }
     return out;
 }
+inline float between(const At& a, const At& b, const At& p) {  // how far somebody stands from the line between two places
+    if (std::abs(p.z - a.z) > 2.f) return 99.f;
+    const float dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy, t = l > 0 ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / l, 0.f, 1.f) : 0.f;
+    return std::hypot(a.x + t * dx - p.x, a.y + t * dy - p.y);
+}
+inline bool blocked(const Net& n, const Reach& r, int to, const At& who) {  // does the way lead past somebody? Not when it starts beside them
+    for (int i = to; r.from[i] >= 0; i = r.from[i]) if (between(n.at[r.from[i]], n.at[i], who) < .9f && r.cost[r.from[i]] > 1.5f) return true;
+    return false;
+}
 // Out of the home by the door that is quickest to reach; the last step is through it.
 template <class Doors> std::vector<At> out(const Net& n, const At& from, const At* avoid, const Doors& doors) {
     const Reach r = reach(n, nearest(n, from), avoid);
@@ -86,7 +95,9 @@ template <class Doors> std::vector<At> out(const Net& n, const At& from, const A
         const int i = nearest(n, d);
         if (i < 0 || r.cost[i] > bc) continue;
         const float len = std::max(.05f, flat(n.at[i], d));
-        best = i; bc = r.cost[i]; step = {d.x + (d.x - n.at[i].x) / len * 2.5f, d.y + (d.y - n.at[i].y) / len * 2.5f, n.at[i].z};
+        const At through{d.x + (d.x - n.at[i].x) / len * 2.5f, d.y + (d.y - n.at[i].y) / len * 2.5f, n.at[i].z};
+        if (avoid && (between(n.at[i], through, *avoid) < 1.1f || blocked(n, r, i, *avoid))) continue;   // they stand in the way
+        best = i; bc = r.cost[i]; step = through;
     }
     auto w = way(n, r, best);
     if (!w.empty()) w.push_back(step);

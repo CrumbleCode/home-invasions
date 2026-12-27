@@ -361,10 +361,11 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped) && !WEAPON::IS_PED_ARMED(r.ped, 4)) {   // left alone they take the stance two steps away and wait: up to the player, and then the game's own fight
         const Vector3 to = where(m);
         const bool clear = std::abs(to.z - where(r.ped).z) < 1.f && ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
-        if (r.chasing && (d < 1.25f || (!clear && r.way.empty()) || now() - r.chasing > 9000)) {
+        const bool close = d < 1.25f && clear;                                   // not through a wall
+        if (r.chasing && (close || (!clear && r.way.empty()) || now() - r.chasing > 9000)) {
             vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
-            stay(r); r.chasing = 0; r.chaseAt = now() + (d < 1.25f ? 3500 : 1500);
-        } else if (d > 1.7f && d < 25.f && now() > r.chaseAt) {
+            stay(r); r.chasing = 0; r.chaseAt = now() + (close ? 3500 : 1500);
+        } else if ((d > 1.7f || !clear) && d < 25.f && now() > r.chaseAt) {
             const bool started = !r.chasing;
             if (clear) {                                                        // straight at them, and again as they move
                 if (started || !r.way.empty()) TASK::CLEAR_PED_TASKS(r.ped, FALSE, FALSE);
@@ -381,7 +382,8 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (r.is == C::Flees || r.is == C::Hides) {
         const bool had = !r.way.empty();
         if (had && !stopped(r) && !walks(r, 2.f)) {                             // there, or stuck
-            if (r.leaving) TASK::TASK_FLEE_PED(r.ped, m, 0, -1);                 // outside the game has paths of its own
+            if (r.leaving && r.again) getAway(v, r, false);                      // no way through: then hide
+            else if (r.leaving) TASK::TASK_FLEE_PED(r.ped, m, 0, -1);            // outside the game has paths of its own
             else if (r.told) TASK::TASK_COWER(r.ped, 90000, m, 0);
         }
         if (!r.way.empty() && !r.onPhone && now() < r.startCall + 6000) return;  // first away, then the phone
