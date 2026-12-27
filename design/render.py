@@ -1,11 +1,11 @@
-"""python design/render.py [PICTURE] -> assets/logo.png and assets/cover.jpg (1280x720): the logo over a picture from the game, darker at the top."""
-import subprocess,sys,pathlib
-from PIL import Image,ImageDraw,ImageEnhance,ImageFilter,ImageChops
-R=pathlib.Path(__file__).resolve().parent.parent; E=next(p for p in (r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',r'C:\Program Files\Google\Chrome\Application\chrome.exe') if pathlib.Path(p).exists())
-L=R/'assets/logo.png'; subprocess.run([E,'--headless=new','--disable-gpu','--hide-scrollbars','--default-background-color=00000000','--window-size=1600,760',f'--screenshot={L}',(R/'design/logo.html').as_uri()],capture_output=True,timeout=60)
-logo=Image.open(L).convert('RGBA'); logo=logo.crop(logo.getchannel('A').point(lambda v:255 if v>8 else 0).getbbox()); logo.save(L); print('logo',logo.size)
-if len(sys.argv)>1:
-    W,H=1280,720; s=Image.open(sys.argv[1]).convert('RGB'); s=ImageEnhance.Color(s.resize((W,H),Image.LANCZOS)).enhance(1.1); s=ImageEnhance.Brightness(s).enhance(float(sys.argv[2]) if len(sys.argv)>2 else 1.0)
-    side=sys.argv[3] if len(sys.argv)>3 else 'mid'; lh=int(sys.argv[4]) if len(sys.argv)>4 else 300; m=logo.resize((logo.width*lh//logo.height,lh),Image.LANCZOS); at=((W-m.width)//2 if side=='mid' else 40 if side=='left' else W-m.width-40,22)
-    sh=Image.new('L',(W,H),0); sh.paste(m.getchannel('A'),at); sh=sh.filter(ImageFilter.GaussianBlur(26)).point(lambda v:min(255,int(v*1.1))); s=Image.composite(Image.new('RGB',(W,H),(4,7,18)),s,sh.point(lambda v:int(v*.72)))
-    s.paste(m,at,m); s.save(R/'assets/cover.jpg',quality=92); print('cover',s.size)
+"""python design/render.py LOGO.png -> assets/logo.png and assets/cover.jpg (1280x720): the logo over design/night.jpg, darker behind it, with a little of its own pink light."""
+import sys,pathlib
+from PIL import Image,ImageFilter,ImageChops
+R=pathlib.Path(__file__).resolve().parent.parent; W,H=1280,720; HIGH,TOP=296,18
+if len(sys.argv)>1:                                                       # a new logo: cut to size, no hidden colour in what cannot be seen
+    a=Image.open(sys.argv[1]).convert('RGBA'); a=a.crop(a.getchannel('A').point(lambda v:255 if v>24 else 0).getbbox()); c=Image.new('RGBA',a.size,(0,0,0,0)); c.paste(a,(0,0),a.getchannel('A').point(lambda v:255 if v>6 else 0)); c.save(R/'assets/logo.png',optimize=True); print('logo',c.size)
+logo=Image.open(R/'assets/logo.png').convert('RGBA'); m=logo.resize((logo.width*HIGH//logo.height,HIGH),Image.LANCZOS); at=((W-m.width)//2,TOP)
+s=Image.open(R/'design/night.jpg').convert('RGB').resize((W,H),Image.LANCZOS); mask=Image.new('L',(W,H),0); mask.paste(m.getchannel('A'),at)
+s=Image.composite(Image.new('RGB',(W,H),(4,7,18)),s,mask.filter(ImageFilter.GaussianBlur(30)).point(lambda v:int(v*.75)))
+glow=mask.filter(ImageFilter.GaussianBlur(20)).point(lambda v:int(v*.30)); s=ImageChops.screen(s,Image.composite(Image.new('RGB',(W,H),(255,40,160)),Image.new('RGB',(W,H)),glow))
+s.paste(m,at,m); s.save(R/'assets/cover.jpg',quality=93); print('cover',s.size,'logo at',at,m.size)

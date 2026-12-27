@@ -1,6 +1,6 @@
 # Home Invasions
 
-<p align="center"><img src="assets/cover.jpg" alt="Home Invasions: a dark figure before a house with lit windows, at night" width="100%"></p>
+<p align="center"><img src="assets/cover.jpg" alt="Home Invasions: the logo above a dark figure before a house with lit windows, at night" width="100%"></p>
 
 Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors, which gives the houses their insides.
 
