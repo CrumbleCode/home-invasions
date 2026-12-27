@@ -7,7 +7,12 @@
 using namespace rules;
 static int bad = 0;
 #define CHECK(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); ++bad; } } while (0)
-int main() {
+int main(int argc, char**) {
+    if (argc > 1) {                                                         // sim.exe list: every home, its mood and its people
+        const char* m[] = {"timid", "runners", "watchful", "defenders", "hotheads", "mixed"}; const char* c[] = {"flees", "hides", "gives up", "fights", "armed", "shouts"};
+        for (const Home& h : kHomes) { printf("%s kind %d %s%s%s:", h.name, int(h.kind), m[int(moodOf(h))], facts(h).alarm ? " ALARM" : "", facts(h).pickOnly ? " SNAP" : ""); for (int p = 0; p < 3; ++p) { const Person w = personOf(h, p); printf(" %s%s %.2f", c[int(w.is)], w.calls ? "+calls" : "", w.nerve); } printf("\n"); }
+        return 0;
+    }
     const char* names[] = {"plain", "rich", "shady", "remote"};
     double mean[4];
     Dice d{42};
@@ -25,15 +30,23 @@ int main() {
         printf("\n");
     }
     CHECK(mean[1] > 2 * mean[0]); CHECK(mean[2] > mean[0]); CHECK(mean[3] <= mean[0] * 1.15);
-    double open = 0, pick = 0; int no = 0, np = 0, alarms[4]{}, count[4]{}, ch[5]{};
+    double open = 0, pick = 0; int no = 0, np = 0, alarms[4]{}, count[4]{}, ch[6]{}, moods[6]{}, quietHomes = 0, sameHomes = 0, couples = 0, coupleCalls = 0, alarmFlee = 0, alarmPeople = 0;
     for (const Home& h : kHomes) {
         const Facts f = facts(h), g = facts(h); CHECK(f.alarm == g.alarm && f.pickOnly == g.pickOnly);
         ++count[int(h.kind)]; alarms[int(h.kind)] += f.alarm; (f.pickOnly ? pick : open) += mean[int(h.kind)]; ++(f.pickOnly ? np : no);
-        for (int p = 0; p < 3; ++p) { CHECK(characterOf(h, p) == characterOf(h, p)); ++ch[int(characterOf(h, p))]; }
+        int callers = 0; bool same = true;
+        for (int p = 0; p < 3; ++p) {
+            const Person w = personOf(h, p); CHECK(w.is == personOf(h, p).is); ++ch[int(w.is)]; callers += w.calls; same = same && w.is == personOf(h, 0).is;
+            if (f.alarm) ++alarmPeople, alarmFlee += w.is == Character::Flees;
+            CHECK(!(w.calls && (f.alarm || w.is == Character::Fights || w.is == Character::Armed || w.is == Character::Blusters || w.is == Character::GivesUp)));
+        }
+        CHECK(callers <= 1); ++moods[int(moodOf(h))]; quietHomes += !callers; sameHomes += same;
     }
     printf("to break open: %d homes, mean $%.0f; snap gun only: %d homes, mean $%.0f\n", no, open / no, np, pick / np);
     CHECK(pick / np > 1.8 * open / no);
-    printf("alarms: plain %d/%d rich %d/%d shady %d/%d remote %d/%d; people: flee %d hide %d give up %d fight %d armed %d\n", alarms[0], count[0], alarms[1], count[1], alarms[2], count[2], alarms[3], count[3], ch[0], ch[1], ch[2], ch[3], ch[4]);
+    printf("alarms: plain %d/%d rich %d/%d shady %d/%d remote %d/%d; people: flee %d hide %d give up %d fight %d armed %d shout %d\n", alarms[0], count[0], alarms[1], count[1], alarms[2], count[2], alarms[3], count[3], ch[0], ch[1], ch[2], ch[3], ch[4], ch[5]);
+    printf("homes: timid %d runners %d watchful %d defenders %d hotheads %d mixed %d; nobody calls in %d of %d, all three alike in %d; with an alarm %d of %d people run\n", moods[0], moods[1], moods[2], moods[3], moods[4], moods[5], quietHomes, no + np, sameHomes, alarmFlee, alarmPeople);
+    CHECK(quietHomes > (no + np) * 55 / 100 && quietHomes < (no + np) * 80 / 100 && sameHomes < (no + np) / 5);
     // Sneaking past somebody asleep: never known. In sight and near: known within half a second. A broken door wakes who is near, not who is far.
     float a = 0; for (int i = 0; i < 1000; ++i) a = notice(a, {false, false, true, true}, .1f); CHECK(a == 0);
     a = 0; float t = 0; while (a < 1 && t < 9) a = notice(a, {true, false, false, true}, .05f), t += .05f; CHECK(t < .6f);

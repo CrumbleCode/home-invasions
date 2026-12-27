@@ -11,9 +11,10 @@ Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors,
 ## What it does
 - **Getting in is the game's own.** Run at the door to break it open, loudly, or use the snap gun, quietly. The richest homes only give way to the snap gun.
 - **What you find lies there for real:** on bedside tables, desks and dressers. You pick it up with the game's own button and it goes in the game's own bag. Jewels in rich homes, more cash and drugs in shady ones, a little of that now and then out in the country. It is the game's own loot, so what a fence pays for it is up to the game; pawn shops only take collectibles.
-- **The people who live there are all different.** Some run out of the house, some hide in a far room and call the police, some give up, some come at you with their fists, a few are armed. They hear you, unless you sneak. They see you, unless you stay out of sight. At night most are asleep.
-- **No stars until somebody calls.** You can hear them, and a call takes twenty seconds. Aim at the caller, or knock them down, and it stops.
-- **Alarms** in rich and shady homes: first the box beeps, then the siren goes, then the police know.
+- **Every home is different, and so are its people.** Some are terrified and hide, some run, some shout at you and then come at you, some fight at once, a few are armed. A gun stops the timid ones, not the brave. They hear you, unless you sneak. They see you, unless you stay out of sight. At night most are asleep.
+- **No stars until somebody calls,** and that does not happen in every home. You can hear them, and a call takes twenty seconds. Aim at the caller, or knock them down, and it stops.
+- **Alarms** in rich and shady homes: first the box beeps, then the siren goes, then the police know. The box hangs by the door: get to it in time and switch it off.
+- **Sometimes nobody is home.** Every home has its own rhythm, so it pays to watch one first (with VI Interiors 0.7.1-win.13 or newer).
 - **Stand still at a door** for a moment to notice what you can: who is in, an alarm box, a door that will not give.
 - A home you emptied stays empty for about a week in the game.
 

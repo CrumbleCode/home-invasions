@@ -22,7 +22,7 @@
 #include "ways.h"
 
 namespace {
-constexpr const char* kVersion = "0.1.1";
+constexpr const char* kVersion = "0.2.0";
 
 // ---- Calls that the SDK's list does not have, or names otherwise. Tried in game on 2026-12-26.
 constexpr uint64_t CAN_PED_SEE = 0x421D6E6469061F64ull, CAN_PED_HEAR = 0x5C4FE9FEF1561534ull;  // (who, whom)
@@ -83,11 +83,11 @@ struct Sound {
     ~Sound() { stop(); }
 };
 
-struct Settings { bool messages = true, alarms = true, police = true, residents = true; int emptyFor = 336; bool debug = false; int everybody = -1; float volume = .5f; } g_set;  // minutes of play: a week in the game
+struct Settings { bool messages = true, alarms = true, police = true, residents = true; int emptyFor = 336; bool debug = false; int everybody = -1, calling = -1; float volume = .5f; } g_set;  // minutes of play: a week in the game
 void loadSettings() {
     const std::wstring f = g_dir + L"\\HomeInvasions.ini";
     auto on = [&](const wchar_t* k, int d) { return int(GetPrivateProfileIntW(L"HomeInvasions", k, d, f.c_str())); };
-    g_set = {on(L"messages", 1) != 0, on(L"alarms", 1) != 0, on(L"police", 1) != 0, on(L"residents", 1) != 0, std::max(0, on(L"empty_for_minutes", 336)), on(L"debug", 0) != 0, on(L"everybody", -1), float(std::clamp(on(L"alarm_volume", 50), 0, 100)) / 100.f};
+    g_set = {on(L"messages", 1) != 0, on(L"alarms", 1) != 0, on(L"police", 1) != 0, on(L"residents", 1) != 0, std::max(0, on(L"empty_for_minutes", 336)), on(L"debug", 0) != 0, on(L"everybody", -1), on(L"everybody_calls", -1), float(std::clamp(on(L"alarm_volume", 50), 0, 100)) / 100.f};
 }
 
 // ---- The game
@@ -184,6 +184,7 @@ bool findHomes() {
 
 // ---- One home at a time: the one the player is at.
 struct Resident {
+    bool calls = false, dead = false, settled = false, shaken = false, seen = false; float nerve = 0, gunpoint = 0; uint64_t patience = 0, shoutAt = 0;
     Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false, onTheSpot = false;
     float dialled = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
     uint64_t logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
@@ -194,7 +195,7 @@ struct Thing { Object prop; int item; bool taken = false; };
 struct Visit {
     const Known* k = nullptr; ways::Net net;
     bool wasLocked = false, open = false, inside = false, out = false, trespass = false, stocked = false, scouted = false;
-    std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; bool beeped = false, loud = false; uint64_t loudAt = 0, brokeAt = 0; Sound sound;
+    std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; Object box; Vector3 boxSpot; int boxTries = 0, button = 0; uint64_t boxAt = 0, cutting = 0; bool cut = false, beeped = false, loud = false; uint64_t loudAt = 0, brokeAt = 0; Sound sound;
     int taken = 0, worth = 0; uint64_t atDoor = 0, began = now();
 };
 std::unique_ptr<Visit> g_v;
@@ -269,14 +270,26 @@ void callStopped(Visit& v, Resident& r) {
     if (g_set.messages) say("You stopped the call.");
     quiet(v); hangUp(r); r.dialled = 0;
 }
+// Not every voice has every line, and the game refuses some: the first that it takes. All GENERIC_: SHOCKED_HIGH, FRIGHTENED_HIGH, SHOCKED_MED, FRIGHTENED_MED; CURSE_HIGH, CURSE_MED
+constexpr uint32_t kFear[] = {0x3780E306u, 0xCC882343u, 0x7F1A575Au, 0x5826C8E7u}, kAnger[] = {0xD24FF087u, 0xE49E566Bu};
+template <int N> bool sayOne(const Ped& p, const uint32_t (&lines)[N], int from = 0) {
+    for (int i = 0; i < N; ++i) if (speak(p, lines[(from + i) % N])) return true;
+    return false;
+}
+void turnTo(Resident& r, rules::Character c, const char* why) {             // somebody changes their mind: from here on they are like that
+    static const char* const names[] = {"flees", "hides", "gives up", "fights", "is armed", "shouts"};
+    logf("resident %s: %s", names[int(c)], why);
+    r.is = c; r.since = std::max<uint64_t>(1, now() - 1000); r.way.clear(); r.settled = r.leaving = false; r.gunpoint = 0; r.chasing = r.fightsFrom = 0;
+}
 void act(Resident& r) {
     using C = rules::Character;
     r.acted = true;
-    static const char* const names[] = {"flees", "hides and calls", "gives up", "fights", "is armed"};
-    logf("resident %s", names[int(r.is)]);
+    static const char* const names[] = {"flees", "hides", "gives up", "fights", "is armed", "shouts"};
+    logf("resident %s%s, nerve %.2f", names[int(r.is)], r.calls ? " and will call" : "", r.nerve);
     takeOver(r);
-    if (!rules::calls(r.is)) return;
-    rules::Dice dice{now()};
+    if (r.is == C::Fights || r.is == C::Armed || r.is == C::Blusters) sayOne(r.ped, kAnger); else if (r.is != C::Hides) sayOne(r.ped, kFear, int(r.nerve * 4));   // who hides keeps quiet
+    if (!r.calls) return;
+    rules::Dice dice{now() ^ uint64_t(r.nerve * 1e6f)};
     r.onTheSpot = apart(where(r.ped), where(me())) > 4.f && !ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, me(), FALSE, FALSE) && dice.chance(rules::kOnTheSpot);
     r.startCall = std::max<uint64_t>(r.startCall, now() + (r.onTheSpot ? 2000 : r.is == C::Flees ? 6000 : 2500));
 }
@@ -368,11 +381,12 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (!exists(r.ped) || ENTITY::IS_ENTITY_DEAD(r.ped)) { if (r.onPhone) callStopped(v, r); return; }   // and somebody else may call
     const Ped m = me();
     const float d = apart(where(r.ped), where(m));
-    if (v.trespass && (PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped) || (r.onPhone && aimedPast(r.ped))) && !PED::IS_PED_IN_COMBAT(r.ped, m)) {
+    if (v.trespass && (PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped) || (r.onPhone && aimedPast(r.ped))) && !PED::IS_PED_IN_COMBAT(r.ped, m) && !(r.acted && r.is == C::Fights && r.nerve >= rules::kBrave)) {
         // At gunpoint the game takes over: hands up, and it offers to rob them. Hands off until the gun is away.
         if (now() > r.heldUntil) logf("resident held up%s", r.onPhone ? ", the call is stopped" : "");
         if (r.onPhone) { vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); callStopped(v, r); }
-        r.dialled = 0; r.knows = 1; r.since = 0; stay(r);
+        r.dialled = 0; r.knows = 1; r.since = 0; stay(r); r.settled = true;
+        if (r.acted && (r.is == C::Fights || r.is == C::Blusters)) turnTo(r, r.nerve < .7f ? C::GivesUp : C::Fights, r.nerve < .7f ? "at gunpoint" : "and the gun does not stop them");
         r.heldUntil = now() + 2500; r.startCall = now() + 12000;
         return;
     }
@@ -396,9 +410,11 @@ void resident(Visit& v, Resident& r, float seconds) {
     }
     if (r.since && now() - r.since > 900) {                                 // VI Interiors has let go: now what they are like
         r.since = 0;
-        if (r.is == C::GivesUp || r.is == C::Fights || r.is == C::Armed) vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE);
+        if (r.is == C::GivesUp || r.is == C::Fights || r.is == C::Armed || r.is == C::Blusters) vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE);
         if (r.onTheSpot) vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE);
         else if (r.is == C::Flees || r.is == C::Hides) getAway(v, r, r.is == C::Flees);
+        if ((r.is == C::Flees || r.is == C::Hides) && !r.calls && !r.onTheSpot && r.way.empty()) { TASK::TASK_COWER(r.ped, 90000, m, 0); r.settled = true; }   // nowhere to go
+        if (r.is == C::Blusters) r.patience = now() + 6000 + uint64_t(r.nerve * 7000), r.shoutAt = 0;
         if (r.is == C::GivesUp) TASK::TASK_COWER(r.ped, 90000, m, 0);   // hands up does nothing in this game
         if (r.is == C::Fights || r.is == C::Armed) {
             if (r.is == C::Armed) { arm(r); PED::SET_PED_ACCURACY(r.ped, 25); }
@@ -408,10 +424,21 @@ void resident(Visit& v, Resident& r, float seconds) {
             r.fightsFrom = now(); r.chaseAt = now() + 1500;
         }
     }
+    if (r.is == C::Blusters && r.patience && !stopped(r)) {                 // up to a few steps away, and shouting; who stays gets what was promised
+        const bool clear = ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
+        if (clear && d < 9.f && now() >= r.shoutAt) { TASK::TASK_TURN_PED_TO_FACE_ENTITY(r.ped, m, 2500, 0, 0, 0); sayOne(r.ped, kAnger); r.shoutAt = now() + 3500; }
+        if (!r.way.empty()) { if (clear && d < 3.5f) stay(r), TASK::CLEAR_PED_TASKS(r.ped, FALSE, FALSE); else walks(r, 1.6f); }
+        else if ((!clear || d > 5.f) && d < 25.f && v.inside && !v.net.empty() && now() > r.chaseAt) { r.chaseAt = now() + 3000; go(r, ways::to(v.net, spot(where(r.ped)), spot(where(m)))); }
+        if (v.inside && ((d < 1.9f && clear) || (now() > r.patience && d < 9.f))) turnTo(r, C::Fights, d < 1.9f ? "too close" : "out of patience");
+        return;
+    }
+    if (r.is == C::Fights && r.nerve < rules::kBrave && r.fightsFrom && PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped)) {   // in the fight, and then a gun
+        if ((r.gunpoint += seconds) > .7f) { sayOne(r.ped, kFear); stay(r); turnTo(r, C::GivesUp, "a gun in the fight"); return; }
+    }
     if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped) && !WEAPON::IS_PED_ARMED(r.ped, 4)) {   // left alone they take the stance two steps away and wait: up to the player, and then the game's own fight
         const Vector3 to = where(m);
         const bool clear = std::abs(to.z - where(r.ped).z) < 1.f && ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
-        const bool close = d < 1.25f && clear;                                   // not through a wall
+        const bool close = (d < 1.25f && clear) || (d < .8f && std::abs(to.z - where(r.ped).z) < 1.f);                                   // not through a wall
         if (r.chasing && (close || (!clear && r.way.empty()) || now() - r.chasing > (r.way.empty() ? 9000u : 25000u))) {
             vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
             stay(r); r.chasing = r.roundUntil = 0; r.chaseAt = now() + (close ? 3500 : 1500);
@@ -440,12 +467,21 @@ void resident(Visit& v, Resident& r, float seconds) {
         if (had && !stopped(r) && !walks(r, 2.f)) {                             // there, or stuck
             if (r.leaving && r.again) getAway(v, r, false);                      // no way through: then hide
             else if (r.leaving) TASK::TASK_FLEE_PED(r.ped, m, 0, -1);            // outside the game has paths of its own
-            else if (r.told) TASK::TASK_COWER(r.ped, 90000, m, 0);
+            else if (r.told || !r.calls) { TASK::TASK_COWER(r.ped, 90000, m, 0); r.settled = true; }
         }
         if (!r.way.empty() && !r.onPhone && now() < r.startCall + 6000) return;  // first away, then the phone
     }
-    if (!rules::calls(r.is) || r.told || now() < r.startCall) return;
-    for (const Resident& o : v.people) if (&o != &r && (o.onPhone || o.told)) return;   // one call is enough
+    if (r.settled && !r.seen && !r.onPhone && (r.is == C::Hides || r.is == C::Flees) && d < 2.6f && ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE)) {   // found, in their corner
+        r.seen = true; const rules::Found f = rules::found(r.nerve);
+        if (f == rules::Found::Stays) sayOne(r.ped, kFear, 1);
+        else turnTo(r, f == rules::Found::Bolts ? C::Flees : C::Fights, "found in hiding");
+        if (f != rules::Found::Stays) return;
+    }
+    if (!r.calls || r.told || now() < r.startCall) return;
+    for (const Resident& o : v.people) if (&o != &r && (o.onPhone || o.told)) {   // one call is enough
+        if (r.onTheSpot || !r.settled) { r.onTheSpot = false; r.calls = false; if (r.way.empty()) turnTo(r, C::Hides, "somebody else calls"); }
+        return;
+    }
     if (stopped(r)) {
         if (r.onPhone) { logf("call stopped at %.1f s", r.dialled); callStopped(v, r); }
         r.dialled = 0; r.startCall = now() + 12000;
@@ -467,12 +503,9 @@ void resident(Visit& v, Resident& r, float seconds) {
         logf("resident takes the phone again"); phone(r);
     }
     if (now() >= r.speaks) {                                                // heard from where they are
-        // Not every voice has every line, and the game refuses some: the first that it takes. SHOCKED_HIGH, FRIGHTENED_HIGH, SHOCKED_MED, FRIGHTENED_MED, CURSE_HIGH, CURSE_MED (all GENERIC_)
-        static constexpr uint32_t kLines[] = {0x3780E306u, 0xCC882343u, 0x7F1A575Au, 0x5826C8E7u, 0xD24FF087u, 0xE49E566Bu};
-        uint32_t line = 0; bool said = false; const int from = int(r.dialled / 3.5f) % 2;
-        for (int i = 0; i < 6 && !said; ++i) said = speak(r.ped, line = kLines[(from + i) % 6]);
+        const bool said = sayOne(r.ped, kFear, int(r.dialled / 3.5f) % 2);
         r.speaks = now() + (said ? 3500 : 1500);
-        if (g_set.debug) logf("  sense: on the phone %.1f s, holds it %d, %.1f m, seen %d, aimed at %d, says %08X %d", r.dialled, holds, d, ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE), PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped), line, said);
+        if (g_set.debug) logf("  sense: on the phone %.1f s, holds it %d, %.1f m, seen %d, aimed at %d, says %d", r.dialled, holds, d, ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE), PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped), said);
     }
     if (holds) r.dialled += seconds;
     if (r.dialled >= rules::kDial) { r.told = true; hangUp(r); vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); if (r.leaving) TASK::TASK_FLEE_PED(r.ped, me(), 0, -1); else getAway(v, r, r.is == C::Flees); police(v, 1, "a resident called"); }
@@ -493,14 +526,78 @@ void scout(Visit& v) {  // standing still at the door
     v.scouted = true;
     const bool sleeping = std::all_of(v.people.begin(), v.people.end(), [](const Resident& r) { return asleep(r); });
     std::string t = v.people.empty() ? "No sound from inside." : sleeping ? "It is quiet. Somebody is home, asleep by the sound of it." : v.people.size() > 1 ? "More than one voice inside." : "Somebody is moving around inside.";
-    if (v.k->facts.alarm && g_set.alarms) t += " There is an alarm box by the door.";
+    if (v.k->facts.alarm && g_set.alarms) t += " It has an alarm: the box is inside, by the door.";
     if (v.k->facts.pickOnly) t += " This door won't give: it takes a snap gun.";
     if (g_book.empty(v.k->home->name)) t += " You have been here not long ago.";
     say(t.c_str());
 }
+// The alarm box: the game's own key panel, on a wall near the door. Nobody made places for it, so the mod looks for a piece of wall when the home is there.
+bool wall(const Vector3& from, float a, float far_, Vector3& hit, Vector3& normal) {
+    Vector3 to = from; to.x += std::cos(a) * far_; to.y += std::sin(a) * far_;
+    const int test = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, 1 | 16 | 256, me(), 7);
+    alignas(16) int struck = 0; alignas(16) Vector3 at, n; alignas(16) Entity what{};
+    vh::invoke<Hash>(0xAEF704E212175383ull, test, reinterpret_cast<uint64_t>(&struck), reinterpret_cast<uint64_t>(&at), reinterpret_cast<uint64_t>(&n), reinterpret_cast<uint64_t>(&what), FALSE);
+    hit = at; normal = n; return struck != 0;
+}
+void hangBox(Visit& v) {
+    if (v.box.valid() || v.boxTries >= 12 || now() < v.boxAt || v.net.empty()) return;
+    const Vector3 m = where(me()); const Door* door = nullptr; float bd = 9.f;
+    for (const Door* o : v.k->doors) if (const float d = apart(m, o->x, o->y, o->z + 1.f); d < bd) bd = d, door = o;
+    if (!door) return;
+    ++v.boxTries; v.boxAt = now() + 700;
+    float best = 99.f; Vector3 on, facing; int hits = 0;
+    for (const ways::At& p : v.net.at) {
+        const float off = std::hypot(p.x - door->x, p.y - door->y);
+        if (off > 3.8f || std::abs(p.z - door->z - 1.f) > 1.4f) continue;
+        Vector3 eye; eye.x = p.x; eye.y = p.y; eye.z = door->z + 1.25f;
+        for (int k = 0; k < 24; ++k) {
+            const float a = float(k) * .2618f; Vector3 h, n;
+            if (!wall(eye, a, 1.7f, h, n) || std::abs(n.z) > .1f) continue;
+            const float to = std::hypot(h.x - eye.x, h.y - eye.y), from = std::hypot(h.x - door->x, h.y - door->y); ++hits;
+            if (from < .55f || to < .45f || from + to * .3f >= best) continue;   // not on the door itself, and with room to stand before it
+            bool flat = true;                                               // a wall, not the edge of one, or a lamp
+            for (const float s : {-.16f, .16f}) for (const float up : {-.3f, .25f}) {
+                Vector3 e; e.x = h.x + n.x * .3f - n.y * s; e.y = h.y + n.y * .3f + n.x * s; e.z = eye.z + up; Vector3 h2, n2;
+                flat = flat && wall(e, std::atan2(-n.y, -n.x), .5f, h2, n2) && std::abs(std::hypot(h2.x - e.x, h2.y - e.y) - .3f) < .03f;
+            }
+            if (flat) best = from + to * .3f, on = h, facing = n;
+        }
+    }
+    if (best > 90.f) { if (v.boxTries == 12) logf("no wall for the alarm box, %d hits", hits); return; }
+    Vector3 at = on; at.x += facing.x * .004f; at.y += facing.y * .004f; at.z = door->z;
+    if (!spawnObject(modelKey("prop_am_alarm_keypad_01a"), at, &v.box) || !exists(v.box)) { v.box = Object{}; return; }
+    ENTITY::FREEZE_ENTITY_POSITION(v.box, TRUE); ENTITY::SET_ENTITY_COORDS_NO_OFFSET(v.box, at, FALSE, FALSE, FALSE, 0.f);
+    ENTITY::SET_ENTITY_HEADING(v.box, std::atan2(facing.x, -facing.y));
+    v.boxSpot = on; logf("alarm box at %.2f %.2f %.2f facing %.2f %.2f, %.1f m from the door, look %d", at.x, at.y, at.z, facing.x, facing.y, std::hypot(on.x - door->x, on.y - door->y), v.boxTries);
+}
+void takeButton(Visit& v) {
+    if (v.button && vh::invoke<BOOL>(0xBF3072E0CFFAE89Eull, v.button)) vh::invoke<void>(0x00F6E2618E1D85F7ull, v.button);
+    v.button = 0;
+}
+void cutAlarm(Visit& v) {  // a button of the game at the box; then it takes a while, and the residents do not wait
+    if (!v.box.valid()) return;
+    const float d = std::hypot(where(me()).x - v.boxSpot.x, where(me()).y - v.boxSpot.y);
+    if (!v.alarm.on || v.cut) return takeButton(v);
+    if (v.cutting) {
+        if (d > 1.6f || PED::IS_PED_RAGDOLL(me())) { v.cutting = 0; logf("the box: let go"); if (g_set.messages) say("You let go of the alarm box."); return; }
+        if (float(now() - v.cutting) / 1000.f < v.alarm.cut()) return;
+        v.cut = true; v.alarm.on = false; v.sound.stop(); logf("the alarm is off at %.1f s", v.alarm.t);
+        if (g_set.messages) say(v.alarm.called ? "The alarm is off, but the police already know." : "The alarm is off. Nobody was warned.");
+        return;
+    }
+    if (d < 2.f && !v.button) {                                             // the plain press of the game, with words of our own (VISE)
+        Vector3 at = v.boxSpot, none;
+        v.button = vh::invoke<int>(0x80354D9FD1E3C19Full, 0x86466347u, at, Entity{}, none, FALSE, FALSE, 0, FALSE);
+        if (v.button) { vh::invoke<void>(0x5649534549505431ull, v.button, reinterpret_cast<uint64_t>("SWITCH OFF ALARM")); vh::invoke<void>(0x1E2183CFA8476A5Bull, v.button); }
+        logf("the box: button %d", v.button);
+    }
+    if (d > 2.6f) takeButton(v);
+    if (v.button && vh::invoke<BOOL>(0xBBCAC00C33D6CC3Cull, v.button)) { takeButton(v); v.cutting = now(); logf("the box: started"); if (g_set.messages) say("You work on the alarm box. Stay with it."); }
+}
 void leave() {
     if (!g_v) return;
     if (g_v->alarm.on && !g_v->alarm.called) police(*g_v, 2, "the alarm of the home before", std::max(.1f, rules::Alarm::kCalls - g_v->alarm.t));
+    takeButton(*g_v); if (g_v->box.valid()) remove(g_v->box);
     int left = 0;
     for (Thing& t : g_v->things) if (!t.taken) { ++left; remove(t.prop); }
     if (g_v->taken) { g_book.done[g_v->k->home->name] = g_book.minutes; g_book.save(); }
@@ -538,7 +635,8 @@ void tick(float seconds) {
         for (int i = 0; i < n; ++i) {
             Ped p{}; static_assert(sizeof p == sizeof there[i]); memcpy(&p, &there[i], sizeof p);
             bool known = false; for (const Resident& r : v.people) known = known || memcmp(&r.ped, &p, sizeof p) == 0;
-            if (!known) { Resident r; r.ped = p; r.is = g_set.everybody >= 0 ? rules::Character(g_set.everybody % 5) : rules::characterOf(*v.k->home, int(v.people.size())); v.people.push_back(r);
+            if (!known) { Resident r; r.ped = p; const rules::Person w = rules::personOf(*v.k->home, int(v.people.size()));
+                r.is = g_set.everybody >= 0 ? rules::Character(g_set.everybody % 6) : w.is; r.calls = g_set.calling >= 0 ? g_set.calling != 0 : w.calls; r.nerve = w.nerve; v.people.push_back(r);
                 if (v.loud) loud(v, rules::Noise::AlarmLoud, &v.people.back());                              // somebody the game brings in only now was there all along
                 else if (v.brokeAt && now() - v.brokeAt < 60000) loud(v, rules::Noise::DoorBroken, &v.people.back());
             }
@@ -551,9 +649,17 @@ void tick(float seconds) {
     for (Thing& t : v.things) if (settled && !t.taken && !exists(t.prop)) {
         t.taken = true; ++v.taken; v.worth += rules::kItem[t.item].worth; logf("taken: %s", rules::kItem[t.item].name);
     }
+    const bool shot = PED::IS_PED_SHOOTING(me()); bool died = false;
+    for (Resident& r : v.people) if (!r.dead && exists(r.ped) && ENTITY::IS_ENTITY_DEAD(r.ped)) r.dead = died = true;
+    if (v.trespass && (shot || died)) for (Resident& r : v.people) if (r.acted && !r.dead && !r.shaken && !r.onPhone && exists(r.ped)) {   // now it is serious: some lose their nerve, some cannot stay where they are
+        using C = rules::Character; r.shaken = true;
+        if (r.is == C::Blusters) turnTo(r, r.nerve < .75f ? C::Flees : C::Fights, "it is serious now");
+        else if ((r.is == C::Fights && r.nerve < .4f) || (r.is == C::Hides && !r.calls && r.nerve > .5f)) turnTo(r, C::Flees, "it is serious now");
+    }
     for (size_t i = 0; i < v.people.size(); ++i) resident(v, v.people[i], seconds);
+    if (v.alarm.there && g_set.alarms && (v.inside || v.open)) hangBox(v), cutAlarm(v);
     if (v.alarm.on) {
-        if (!v.beeped) { v.beeped = true; v.sound.loop(L"beep.wav", at, 14.f, g_set.volume * .5f); if (g_set.messages) say("The alarm box is beeping. You don't have long."); }
+        if (!v.beeped) { v.beeped = true; v.sound.loop(L"beep.wav", at, 14.f, g_set.volume * .5f); if (g_set.messages) say("The alarm box by the door is beeping. Switch it off, or be quick."); }
         if (v.alarm.tick(seconds)) police(v, 2, "the alarm");
         if (v.alarm.loud() && !v.loud) {
             v.loud = true; v.loudAt = now(); v.sound.loop(L"siren.wav", where(v.k), 70.f, g_set.volume); if (g_set.messages) say("The alarm goes off.");
@@ -580,12 +686,12 @@ void script() {
         const uint64_t real = GetTickCount64(), passed = std::min<uint64_t>(1000, real - last); last = g_beat = real;
         const uint64_t t = g_clock += passed; const float seconds = float(passed) / 1000.f;
         const Ped m = me();
-        if (!exists(m)) { if (++gone == 20) { if (g_v) for (Thing& o : g_v->things) remove(o.prop); g_v.reset(); g_police = {}; } continue; }
+        if (!exists(m)) { if (++gone == 20) { if (g_v) { for (Thing& o : g_v->things) remove(o.prop); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); } g_v.reset(); g_police = {}; } continue; }
         gone = 0;
         place = where(m);
         if (real - before > 1500) g_resumed = now();
         if (g_resumed && now() - g_resumed < 20000 && apart(place, stood) > 40.f) {   // somewhere else at once, just after the menu: a save was loaded, none of it happened
-            if (g_v) for (Thing& o : g_v->things) remove(o.prop);
+            if (g_v) { for (Thing& o : g_v->things) remove(o.prop); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); }
             g_v.reset(); g_police = {}; g_ranAt = g_resumed = 0; logf("a save was loaded"); continue;
         }
         if (ENTITY::IS_ENTITY_DEAD(m)) { leave(); g_police = {}; continue; }

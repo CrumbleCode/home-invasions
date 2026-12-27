@@ -1,6 +1,7 @@
 // The rules of Home Invasions, without the game: what is in a home, who lives there, what they notice, when police come.
 // tests/sim.cpp plays them by the thousand. What things are worth was read from the game.
 #pragma once
+#include <cmath>
 #include <algorithm>
 #include <cstdint>
 #include <vector>
@@ -88,17 +89,44 @@ inline bool nobodyIn(const Rhythm& r, int day, int hour) {
     return week == r.outOn && hour >= r.outFrom && hour < r.outTo;
 }
 
-// ---- Residents: each their own character, always the same.
-enum class Character { Flees, Hides, GivesUp, Fights, Armed };
-inline Character characterOf(const Home& h, int person) {
-    Dice d{hashOf(h.name) ^ (uint64_t(person + 1) * 0xD6E8FEB86659FD93ull)};
-    const float armed = of(h.kind).armed, at = d.roll();
-    if (at < armed) return Character::Armed;
-    const float rest = (at - armed) / (1.f - armed);
-    return rest < .34f ? Character::Flees : rest < .62f ? Character::Hides : rest < .84f ? Character::GivesUp : Character::Fights;
+// ---- Residents. Every home has a mood of its own and everybody in it a character, always the same: so that no two homes go the same way.
+enum class Character { Flees, Hides, GivesUp, Fights, Armed, Blusters };   // Blusters: shouts at the burglar first, and then comes at them or backs down
+enum class Mood { Timid, Runners, Watchful, Defenders, Hotheads, Mixed };
+struct Person { Character is; bool calls; float nerve; };                   // nerve, 0 to 1: how much it takes before they give in
+inline Mood moodOf(const Home& h) {
+    static constexpr float kOf[4][6] = {                                    // plain, rich, shady, remote; out of 100
+        {22, 18, 22, 16, 8, 14}, {20, 20, 28, 14, 4, 14}, {8, 14, 3, 22, 38, 15}, {12, 10, 12, 28, 24, 14}};
+    // By the place in the list, which goes by area: steps of the golden ratio, so that homes next to each other differ.
+    const double step = (double(&h - kHomes) + .5) * .6180339887; float at = float(step - std::floor(step)) * 100.f;
+    for (int m = 0; m < 6; ++m) if ((at -= kOf[int(h.kind)][m]) <= 0) return Mood(m);
+    return Mood::Mixed;
 }
-constexpr float kOnTheSpot = .45f;            // how often somebody the burglar does not see picks up the phone right there, and does not run first
-constexpr bool calls(Character c) { return c == Character::Flees || c == Character::Hides; }
+inline Person personOf(const Home& h, int person) {
+    using C = Character;
+    const Mood mood = moodOf(h); const bool alarm = facts(h).alarm;
+    Dice home{hashOf(h.name) ^ 0x8CB92BA72F3D8DD7ull}, d{hashOf(h.name) ^ (uint64_t(person + 1) * 0xD6E8FEB86659FD93ull)};
+    const int first = home.between(0, 1), caller = home.between(0, 1);      // who stands up for the others, and who would pick up the phone
+    const float often = mood == Mood::Watchful ? 1.f : mood == Mood::Defenders ? .40f : mood == Mood::Mixed ? .35f : mood == Mood::Runners ? .25f : 0.f;
+    const bool someone = home.chance(often) && !alarm;                      // the alarm does the calling: then they only want to get away
+    Person p{C::Hides, false, d.roll()};
+    const float spread = home.roll() + float(person) * .3820f, a = spread - std::floor(spread); const bool armed = d.chance(std::min(.85f, of(h.kind).armed * 2.2f));
+    const C fighter = armed ? C::Armed : a < .55f ? C::Fights : C::Blusters;
+    switch (mood) {
+    case Mood::Timid:     p.is = a < .55f ? C::GivesUp : C::Hides; break;
+    case Mood::Runners:   p.is = a < .75f ? C::Flees : C::Hides; break;
+    case Mood::Watchful:  p.is = a < .50f ? C::Hides : a < .75f ? C::GivesUp : C::Flees; break;
+    case Mood::Defenders: p.is = person == first ? fighter : a < .40f ? C::Hides : a < .70f ? C::GivesUp : C::Flees; break;
+    case Mood::Hotheads:  p.is = person == first || d.chance(.65f) ? fighter : C::Flees; break;
+    case Mood::Mixed:     p.is = a < .26f ? C::Flees : a < .50f ? C::Hides : a < .70f ? C::GivesUp : armed ? C::Armed : a < .87f ? C::Fights : C::Blusters; break;
+    }
+    if (alarm && (p.is == C::Hides || p.is == C::GivesUp) && d.chance(.7f)) p.is = C::Flees;
+    if (someone && person == caller && p.is != C::Fights && p.is != C::Armed && p.is != C::Blusters) { p.calls = true; if (p.is == C::GivesUp) p.is = C::Hides; }
+    return p;
+}
+constexpr float kOnTheSpot = .45f;            // how often a caller the burglar does not see picks up the phone right there, and does not run first
+constexpr float kBrave = .55f;                // from this nerve on somebody who fights does not stop for a gun
+enum class Found { Stays, Bolts, LashesOut };
+constexpr Found found(float nerve) { return nerve < .60f ? Found::Stays : nerve < .82f ? Found::Bolts : Found::LashesOut; }   // somebody in hiding, when the burglar stands before them
 
 // What somebody has noticed: 0 nothing, from kUneasy on they go and look, at 1 they know.
 constexpr float kUneasy = .35f;
@@ -128,7 +156,9 @@ struct Alarm {
     bool there = false, on = false, called = false;
     float t = 0;
     static constexpr float kSilent = 12.f, kCalls = 40.f;   // the box beeps; then it is loud; then the police know
+    static constexpr float kCut = 5.f, kCutLoud = 8.f;      // seconds at the box to switch it off
     bool loud() const { return on && t >= kSilent; }
+    float cut() const { return loud() ? kCutLoud : kCut; }
     void opened() { if (there) on = true; }
     bool tick(float seconds) {                // true once: the police know
         if (!on || called) return false;
