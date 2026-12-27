@@ -153,7 +153,7 @@ LockAsFn g_lockAs = nullptr, g_away = nullptr;   // g_away: a later VI Interiors
 bool findHomes() {
     if (!ViInteriorsFind(&g_vi) || g_vi.Count() <= 0) return false;
     g_lockAs = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorLockAs"));
-    g_away = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorPeopleAway"));
+    if (g_vi.Api() >= 4) g_away = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorPeopleAway"));
     std::map<std::string, const Home*> by;
     for (const Home& h : kHomes) by[h.name] = &h;
     int picks = 0;
