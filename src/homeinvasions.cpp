@@ -21,7 +21,7 @@
 #include "ways.h"
 
 namespace {
-constexpr const char* kVersion = "0.1.0";
+constexpr const char* kVersion = "0.1.1";
 
 // ---- Calls that the SDK's list does not have, or names otherwise. Tried in game on 2026-12-26.
 constexpr uint64_t CAN_PED_SEE = 0x421D6E6469061F64ull, CAN_PED_HEAR = 0x5C4FE9FEF1561534ull;  // (who, whom)
@@ -161,9 +161,18 @@ bool findHomes() {
         const auto h = by.find(name);
         if (h == by.end()) continue;
         Known k{i, h->second, nullptr, {}, rules::facts(*h->second), {}};
-        for (const Places& p : kPlacesOf) if (!strcmp(p.name, name)) k.places = &p;
-        for (const Door& o : kDoors) if (!strcmp(o.name, name)) k.doors.push_back(&o);
-        if (!g_vi.Place(i, k.at) || !k.places) continue;
+        if (!g_vi.Place(i, k.at)) continue;
+        for (const std::string& as : {std::string(name), std::string(name) + "/2"}) {   // a home that VI Interiors has turned round has two entries: the one whose door is nearest to its place inside
+            float have = 999.f, d = 999.f;
+            for (const Door* o : k.doors) have = std::min(have, std::hypot(o->x - k.at[0], o->y - k.at[1]));
+            for (const Door& o : kDoors) if (as == o.name) d = std::min(d, std::hypot(o.x - k.at[0], o.y - k.at[1]));
+            if (k.places && d >= have) continue;
+            k.places = nullptr; k.doors.clear();
+            for (const Places& p : kPlacesOf) if (as == p.name) k.places = &p;
+            for (const Door& o : kDoors) if (as == o.name) k.doors.push_back(&o);
+            if (as != name && g_set.debug) logf("%s: the other way round", name);
+        }
+        if (!k.places) continue;
         if (k.facts.pickOnly && g_lockAs && g_vi.Api() >= 3) picks += g_lockAs(i, 2);
         g_homes.push_back(k);
     }
@@ -175,7 +184,7 @@ bool findHomes() {
 struct Resident {
     Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false;
     float dialled = 0; uint64_t since = 0, startCall = 0, logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
-    uint64_t fightsFrom = 0, chaseAt = 0, chasing = 0;                      // with bare hands: when to come after the player again, and since when
+    uint64_t fightsFrom = 0, chaseAt = 0, chasing = 0, nearerAt = 0, roundUntil = 0; float nearest = 0; ways::At goal;   // with bare hands: when to come after the player again, since when, and when to go round what is in the way
     std::vector<ways::At> way; size_t step = 0; uint64_t legAt = 0, closerAt = 0; float closest = 0; bool leaving = false, again = false;   // the way they go, and if it is out of the home
 };
 struct Thing { Object prop; int item; bool taken = false; };
@@ -362,21 +371,27 @@ void resident(Visit& v, Resident& r, float seconds) {
         const Vector3 to = where(m);
         const bool clear = std::abs(to.z - where(r.ped).z) < 1.f && ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
         const bool close = d < 1.25f && clear;                                   // not through a wall
-        if (r.chasing && (close || (!clear && r.way.empty()) || now() - r.chasing > 9000)) {
+        if (r.chasing && (close || (!clear && r.way.empty()) || now() - r.chasing > (r.way.empty() ? 9000u : 25000u))) {
             vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
-            stay(r); r.chasing = 0; r.chaseAt = now() + (close ? 3500 : 1500);
+            stay(r); r.chasing = r.roundUntil = 0; r.chaseAt = now() + (close ? 3500 : 1500);
         } else if ((d > 1.7f || !clear) && d < 25.f && now() > r.chaseAt) {
             const bool started = !r.chasing;
-            if (clear) {                                                        // straight at them, and again as they move
+            if (clear && now() >= r.roundUntil) {                               // straight at them, and again as they move
+                if (started || !r.way.empty() || d < r.nearest - .25f) r.nearest = d, r.nearerAt = now();
                 if (started || !r.way.empty()) TASK::CLEAR_PED_TASKS(r.ped, FALSE, FALSE);
                 stay(r); straightTo(r.ped, to, 2.f, 4000); r.chasing = started ? now() : r.chasing; r.chaseAt = now() + 500;
+                if (now() - r.nearerAt > 1500 && !v.net.empty()) {              // they see the player, but something stands between: stairs, a table
+                    r.roundUntil = now() + 12000; r.chaseAt = now();
+                    if (g_set.debug) logf("  sense: something is in the way at %.1f m, goes round", d);
+                }
             } else if (r.way.empty() && !v.net.empty()) {                       // through the home, over the net
-                go(r, ways::to(v.net, spot(where(r.ped)), spot(to)));
-                if (!r.way.empty()) r.chasing = now(); else r.chaseAt = now() + 3000;
+                r.goal = spot(to); go(r, ways::to(v.net, spot(where(r.ped)), r.goal));
+                if (!r.way.empty()) r.chasing = now(); else r.chaseAt = now() + 3000, r.roundUntil = 0;
             }
             if (started && r.chasing && g_set.debug) logf("  sense: comes after the player, %.1f m, %s", d, clear ? "sees them" : "through the home");
         }
-        if (!r.way.empty() && !walks(r, 2.f)) r.chaseAt = now() + 300;
+        if (!r.way.empty() && ways::apart(r.goal, spot(to)) > 3.5f) { stay(r); r.chaseAt = now(); }     // the player is somewhere else by now
+        else if (!r.way.empty() && !walks(r, 2.f)) r.chaseAt = now() + 300, r.roundUntil = 0;
     }
     draw(r);
     if (r.is == C::Flees || r.is == C::Hides) {

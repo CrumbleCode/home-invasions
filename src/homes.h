@@ -172,4 +172,12 @@ inline const Home kHomes[] = {
     {"int_home_tw7_27_21", Kind::Plain, 133},
     {"int_home_tw7_27_house_15", Kind::Remote, 82},
     {"int_home_tw7_27_house_17", Kind::Plain, 111},
+    {"int_home_ky_33_floating_house_01", Kind::Remote, 118},
+    {"int_home_ky_33_floating_house_02", Kind::Remote, 114},
+    {"int_home_ky_45_structure_10", Kind::Plain, 122},
+    {"int_home_ky_47_build_01", Kind::Shady, 98},
+    {"int_home_ky_47_build_03", Kind::Plain, 83},
+    {"int_home_ky_49_build_04", Kind::Plain, 103},
+    {"int_home_ky_49_build_07", Kind::Plain, 125},
+    {"int_home_ky_51_build_02", Kind::Plain, 82},
 };
