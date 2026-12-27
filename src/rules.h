@@ -23,13 +23,18 @@ inline uint64_t hashOf(const char* name) { uint64_t h = 1469598103934665603ull; 
 // bag it gives for that. worth: what the game's own counter said on 2026-12-26 (LMB); for cash the middle of what was seen.
 // guess: not measured yet.
 struct Item { const char* name; const char* model; int worth; bool guess; };
-enum : int { CashClip, CashEnvelope, CashRoll, Jewels, Weed, Shrooms, Pills, Crystal, Ecstasy, Coke, kItems };
+enum : int { CashClip, CashEnvelope, CashRoll, Jewels, Weed, Shrooms, Pills, Crystal, Ecstasy, Coke, LooseCash, Bills, CashPile, FatClip, FatEnvelope, FatRoll, Acid, Lean, Steroids, Vape, kItems };
 inline const Item kItem[kItems] = {
     {"cash clip", "prop_am_com_cash_clip_pocket_01a", 44, false}, {"cash envelope", "prop_am_com_cash_envelope_pocket_01a", 71, false},
     {"cash roll", "prop_am_com_cash_roll_pocket_01a", 88, false}, {"jewelry", "prop_am_com_gems_bagged_01a", 300, false},
     {"weed", "prop_am_com_drugs_weed_bagged_01a", 150, false}, {"shrooms", "prop_am_com_drugs_mushrooms_bagged_01a", 150, false},
     {"pills", "prop_am_com_drugs_pharma_bagged_01a", 260, false}, {"crystal", "prop_am_com_drugs_meth_bagged_01a", 280, false},
-    {"ecstasy", "prop_am_com_drugs_ecstacy_bagged_01a", 330, false}, {"cocaine", "prop_am_com_drugs_coke_bagged_01a", 400, false}};
+    {"ecstasy", "prop_am_com_drugs_ecstacy_bagged_01a", 330, false}, {"cocaine", "prop_am_com_drugs_coke_bagged_01a", 400, false},
+    {"loose cash", "prop_am_com_cash_pile_pocket_01b", 35, false}, {"bills", "prop_am_com_cash_pile_pocket_01d", 101, false},
+    {"pile of cash", "prop_am_com_cash_pile_used_02a", 135, false}, {"fat cash clip", "prop_am_com_cash_clip_pocket_01b", 196, false},
+    {"fat envelope", "prop_am_com_cash_envelope_pocket_01b", 185, false}, {"fat cash roll", "prop_am_com_cash_roll_pocket_01b", 168, false},
+    {"acid", "prop_am_com_drugs_acid_bagged_01a", 190, false}, {"lean", "prop_am_com_drugs_lean_bagged_01a", 50, false},
+    {"steroids", "prop_am_com_drugs_steroids_bagged_01a", 230, false}, {"vapes", "prop_am_com_drugs_vape_bagged_01a", 80, false}};
 struct Odds { int item; int weight; };
 struct KindRules {
     int low, high;            // how many things lie in a home
@@ -40,10 +45,10 @@ struct KindRules {
 };
 inline const KindRules& of(Kind k) {
     static const KindRules t[] = {
-        /* Plain  */ {1, 3, 450, .04f, .06f, .00f, {{CashClip, 40}, {CashEnvelope, 28}, {CashRoll, 14}, {Jewels, 14}, {Weed, 4}}},
-        /* Rich   */ {3, 5, 1400, .65f, .08f, 1.00f, {{CashEnvelope, 16}, {CashRoll, 24}, {Jewels, 56}, {Coke, 4}}},
-        /* Shady  */ {2, 5, 1100, .30f, .20f, .35f, {{CashClip, 12}, {CashEnvelope, 10}, {CashRoll, 34}, {Pills, 12}, {Ecstasy, 9}, {Coke, 9}, {Weed, 12}, {Jewels, 2}}},
-        /* Remote */ {1, 3, 420, .00f, .28f, .00f, {{CashClip, 50}, {CashEnvelope, 20}, {Weed, 16}, {Shrooms, 6}, {Crystal, 6}, {Jewels, 2}}},
+        /* Plain  */ {2, 4, 550, .04f, .06f, .00f, {{LooseCash, 15}, {CashClip, 17}, {CashEnvelope, 15}, {Bills, 14}, {CashRoll, 10}, {FatClip, 5}, {FatEnvelope, 6}, {Jewels, 12}, {Vape, 2}, {Weed, 2}, {Pills, 2}}},
+        /* Rich   */ {4, 7, 1700, .65f, .08f, 1.00f, {{CashEnvelope, 8}, {Bills, 10}, {FatClip, 11}, {FatEnvelope, 14}, {FatRoll, 9}, {Jewels, 42}, {Coke, 4}, {Pills, 2}}},
+        /* Shady  */ {3, 6, 1300, .30f, .20f, .35f, {{CashClip, 8}, {Bills, 10}, {CashRoll, 10}, {FatRoll, 12}, {CashPile, 14}, {Pills, 8}, {Ecstasy, 6}, {Coke, 6}, {Weed, 10}, {Acid, 6}, {Lean, 6}, {Vape, 4}}},
+        /* Remote */ {2, 4, 480, .00f, .28f, .00f, {{LooseCash, 20}, {CashClip, 18}, {CashEnvelope, 12}, {Bills, 9}, {Weed, 14}, {Shrooms, 8}, {Crystal, 5}, {Lean, 5}, {Steroids, 4}, {Vape, 3}, {Jewels, 2}}},
     };
     return t[int(k)];
 }
@@ -57,9 +62,13 @@ inline std::vector<int> stock(Kind k, Dice& d) {
         const KindRules& from = d.chance(kMixed) ? of(Kind(d.between(0, 3))) : home;
         int all = 0;
         for (const Odds& o : from.odds) all += o.weight;
-        int at = d.between(1, all), item = CashClip;
-        for (const Odds& o : from.odds) if ((at -= o.weight) <= 0) { item = o.item; break; }
-        if (worth + kItem[item].worth > home.most) item = CashClip;
+        int item = LooseCash;
+        for (int tries = 0; tries < 3; ++tries) {                           // not twice the same, if it can be helped: jewels may
+            int at = d.between(1, all);
+            for (const Odds& o : from.odds) if ((at -= o.weight) <= 0) { item = o.item; break; }
+            if (item == Jewels || std::find(out.begin(), out.end(), item) == out.end()) break;
+        }
+        if (worth + kItem[item].worth > home.most) item = LooseCash;
         if (worth + kItem[item].worth > home.most) break;
         worth += kItem[item].worth;
         out.push_back(item);
@@ -148,6 +157,9 @@ inline float findsOut(Noise n, float metres, bool asleep, float roll) {
     const float w = wake(n, metres);
     return w < kUneasy ? 0.f : (asleep ? 9.f : 3.f) + 7.f * roll + 6.f * (1.f - w);
 }
+
+// ---- An open home by day: a stranger may come in, but not stay. Seconds in which somebody there sees them.
+constexpr float kAsks = 1.5f, kStranger = 9.f;   // they say something about it; then it is a burglar
 
 // ---- The call and the alarm.
 constexpr float kDial = 20.f;                 // seconds with the phone before the police know; a threat or a blow stops it

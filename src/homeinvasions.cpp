@@ -22,7 +22,7 @@
 #include "ways.h"
 
 namespace {
-constexpr const char* kVersion = "0.2.0";
+constexpr const char* kVersion = "0.3.0";
 
 // ---- Calls that the SDK's list does not have, or names otherwise. Tried in game on 2026-12-26.
 constexpr uint64_t CAN_PED_SEE = 0x421D6E6469061F64ull, CAN_PED_HEAR = 0x5C4FE9FEF1561534ull;  // (who, whom)
@@ -30,6 +30,7 @@ constexpr uint64_t SET_WANTED = 0x88C97E5E37D82C5Full;                          
 constexpr uint64_t DELETE_ENTITY = 0x42E65B68B32C7387ull;                                     // (address of the handle)
 constexpr uint64_t CLEAR_AT_ONCE = 0x834CDF67555CB075ull;                                     // (ped, 1, 1): without it nobody leaves what VI Interiors has them do
 constexpr uint64_t TASK_COMBAT_PED = 0xF8453B7B0E991B7Bull;
+constexpr Hash kKeys = 0x873C02E9u;                                                           // the scenario "prop atm withdrawal male average": somebody who presses keys on a wall
 constexpr Hash kPhone = 0xA98783F1u;                                                          // the scenario "stand cellphone male average"
 constexpr Hash kAsleep = 0xCFA764BCu;                                                         // lying in bed: what VI Interiors has people do at night
 constexpr uint64_t VISE_GIVE = 0x5649534547495631ull, IN_HAND = 0xAB6883F352096D4Dull;          // VISE's own way to give a weapon (ViceHook's is refused on 1.0.2.1), and to draw it
@@ -149,11 +150,13 @@ struct Known { int vi; const Home* home; const Places* places; float at[3]; rule
 std::vector<Known> g_homes;
 ViInteriors g_vi{};
 using LockAsFn = int(WINAPI*)(int, int);
+LockAsFn g_yours = nullptr;                       // Api 5: the people of a home are left to this mod while it is 1
 LockAsFn g_lockAs = nullptr, g_away = nullptr;   // g_away: a later VI Interiors; the people of a home are not brought in while it is 1
 bool findHomes() {
     if (!ViInteriorsFind(&g_vi) || g_vi.Count() <= 0) return false;
     g_lockAs = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorLockAs"));
     if (g_vi.Api() >= 4) g_away = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorPeopleAway"));
+    if (g_vi.Api() >= 5) g_yours = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorPeopleYours"));
     std::map<std::string, const Home*> by;
     for (const Home& h : kHomes) by[h.name] = &h;
     int picks = 0;
@@ -192,10 +195,14 @@ struct Resident {
     std::vector<ways::At> way; size_t step = 0; uint64_t legAt = 0, closerAt = 0; float closest = 0; bool leaving = false, again = false;   // the way they go, and if it is out of the home
 };
 struct Thing { Object prop; int item; bool taken = false; };
+struct Job { Vector3 stand; float face = 0; Hash how = 0; uint64_t walk = 0, began = 0; bool on() const { return walk || began; } };   // something the player does with their hands, standing in one place
+struct Scan { const Door* door = nullptr; size_t at = 0; float best = 99.f; Vector3 on, facing; int hits = 0, looks = 0; uint64_t spent = 0; };   // the search for a wall, a little at a time
+struct Ours { int home = -1; void take(int vi) { if (g_yours && home < 0) home = vi, g_yours(vi, 1); } ~Ours() { if (home >= 0) g_yours(home, 0); } };   // given back whichever way the visit ends
 struct Visit {
+    Ours ours; Scan scan;
     const Known* k = nullptr; ways::Net net;
     bool wasLocked = false, open = false, inside = false, out = false, trespass = false, stocked = false, scouted = false;
-    std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; Object box; Entity doorThing; Vector3 boxSpot, boxFaces; bool boxSure = false, pressed = false; int boxTries = 0, button = 0; uint64_t boxAt = 0, cutting = 0; bool cut = false, beeped = false, loud = false; uint64_t loudAt = 0, brokeAt = 0; Sound sound;
+    std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; Object box; Entity doorThing; Vector3 boxSpot, boxFaces; bool boxSure = false, pressed = false; int boxTries = 0, button = 0, buttonFor = -1; Job job; int jobFor = -1; uint64_t boxAt = 0; float strange = 0; uint64_t strangeAt = 0; bool asked = false; bool cut = false, beeped = false, loud = false; uint64_t loudAt = 0, brokeAt = 0; Sound sound;
     int taken = 0, worth = 0; uint64_t atDoor = 0, began = now();
 };
 std::unique_ptr<Visit> g_v;
@@ -219,6 +226,20 @@ void whoIsOut() {  // tells VI Interiors which people are out now; who is in alr
     for (const Known& k : g_homes) { const bool a = g_set.residents && g_set.nobodyHome && rules::nobodyIn(rules::rhythmOf(*k.home), day, hour); g_away(k.vi, a); out += a; }
     if (g_set.debug) logf("%d:00, nobody in at %d of %zu homes", hour, out, g_homes.size());
 }
+bool lay(Visit& v, int item, float x, float y, float z, float turned) {
+    Vector3 at = where(me()); at.x = x; at.y = y; at.z = z; Object o{};
+    if (!spawnObject(modelKey(rules::kItem[item].model), at, &o) || !exists(o)) { logf("  %s was not made", rules::kItem[item].name); return false; }
+    ENTITY::SET_ENTITY_HEADING(o, turned); v.things.push_back({o, item}); return true;
+}
+bool felt(Place& p) {                                                       // how high the bed or sofa is there
+    Vector3 from = where(me()), to; from.x = p.x; from.y = p.y; from.z = p.z + .7f; to = from; to.z = p.z - .5f;
+    const int test = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, 1 | 16 | 256, me(), 7);
+    alignas(16) int struck = 0; alignas(16) Vector3 at, n; alignas(16) Entity what{};
+    vh::invoke<Hash>(0xAEF704E212175383ull, test, reinterpret_cast<uint64_t>(&struck), reinterpret_cast<uint64_t>(&at), reinterpret_cast<uint64_t>(&n), reinterpret_cast<uint64_t>(&what), FALSE);
+    const Vector3 hit = at, up = n;
+    if (!struck || hit.z < p.z - .3f || hit.z > p.z + .25f || up.z < .8f) { logf("  no bed or sofa at %.2f %.2f %.2f (%d, %.2f)", p.x, p.y, p.z, struck, struck ? hit.z : 0.f); return false; }
+    p.z = hit.z; return true;
+}
 void stock(Visit& v) {
     v.stocked = true;
     if (g_book.empty(v.k->home->name)) return logf("%s: emptied before", v.k->home->name);
@@ -229,18 +250,17 @@ void stock(Visit& v) {
     for (int i = 0; i < v.k->places->count; ++i) free.push_back(v.k->places->first + i);
     for (int item : rules::stock(v.k->home->kind, d)) {
         if (free.empty()) break;
-        size_t pick = size_t(d.between(0, int(free.size()) - 1));           // jewels in a chest of drawers, when there is one
-        for (int t = 0; t < 12 && item == rules::Jewels && !kPlaces[free[pick]].drawers; ++t) pick = size_t(d.between(0, int(free.size()) - 1));
-        const Place p = kPlaces[free[pick]];
+        const int want = item == rules::Jewels && d.chance(.6f) ? 1 : d.between(0, 2);   // tables, drawers, beds and sofas in turn: most homes have far more drawers than anything else
+        size_t pick = size_t(d.between(0, int(free.size()) - 1));
+        for (int t = 0; t < 10 && kPlaces[free[pick]].kind != want; ++t) pick = size_t(d.between(0, int(free.size()) - 1));
+        Place p = kPlaces[free[pick]];
         free.erase(free.begin() + ptrdiff_t(pick));
-        Vector3 at = where(me()); at.x = p.x; at.y = p.y; at.z = p.z + .05f;
-        Object o{};
-        if (!spawnObject(modelKey(rules::kItem[item].model), at, &o) || !exists(o)) { logf("  %s was not made", rules::kItem[item].name); continue; }
-        ENTITY::SET_ENTITY_HEADING(o, d.roll() * 6.28f);
-        v.things.push_back({o, item});
-        logf("  %s at %.2f %.2f %.2f", rules::kItem[item].name, p.x, p.y, p.z);
+        for (int t = 0; t < 6 && p.kind == 2 && !felt(p) && !free.empty(); ++t) {   // nothing under it: another place then
+            pick = size_t(d.between(0, int(free.size()) - 1)); p = kPlaces[free[pick]]; free.erase(free.begin() + ptrdiff_t(pick));
+        }
+        if (lay(v, item, p.x, p.y, p.z + .05f, d.roll() * 6.28f)) logf("  %s at %.2f %.2f %.2f", rules::kItem[item].name, p.x, p.y, p.z);
     }
-    logf("%s (%d): %zu things", v.k->home->name, int(v.k->home->kind), v.things.size());
+    logf("%s (%d): %zu things on %d places", v.k->home->name, int(v.k->home->kind), v.things.size(), v.k->places->count);
 }
 
 void takeOver(Resident& r) {  // VI Interiors leaves somebody alone for good once they flee
@@ -285,7 +305,7 @@ void turnTo(Resident& r, rules::Character c, const char* why) {             // s
 }
 void act(Resident& r) {
     using C = rules::Character;
-    r.acted = true;
+    r.acted = true; g_v->ours.take(g_v->k->vi);
     static const char* const names[] = {"flees", "hides", "gives up", "fights", "is armed", "shouts"};
     logf("resident %s%s, nerve %.2f", names[int(r.is)], r.calls ? " and will call" : "", r.nerve);
     takeOver(r);
@@ -394,7 +414,7 @@ void resident(Visit& v, Resident& r, float seconds) {
     }
     if (now() < r.heldUntil) return;
     if (!r.acted) {
-        if (!v.trespass) return;                                            // a visitor by day through an open door: no burglar yet
+        if (!v.trespass && !v.inside) return;
         rules::Senses s;
         s.asleep = asleep(r);
         s.close = d < 4.f;
@@ -403,6 +423,16 @@ void resident(Visit& v, Resident& r, float seconds) {
         const float facing = std::cos(std::atan2(-(b.x - a.x), b.y - a.y) - ENTITY::GET_ENTITY_HEADING(r.ped));   // 1: right before them
         s.sees = clear && (sight || (d < 6.f && facing > .35f));
         s.hears = vh::invoke<bool>(CAN_PED_HEAR, r.ped, m);
+        if (!v.trespass) {                                                  // an open door by day: no burglar yet, but nobody lets a stranger walk about for long
+            if (s.asleep || !s.sees || d > 10.f) return;
+            if (v.strangeAt != now()) v.strangeAt = now(), v.strange += seconds;
+            if (v.strange >= rules::kAsks && !v.asked) {
+                v.asked = true; logf("resident sees a stranger at %.1f m", d); TASK::TASK_TURN_PED_TO_FACE_ENTITY(r.ped, m, 4000, 0, 0, 0); sayOne(r.ped, kFear, 2);
+                if (g_set.messages) say("They don't know you, and want you out of their home.");
+            }
+            if (v.strange >= rules::kStranger || (WEAPON::IS_PED_ARMED(m, 4) && PLAYER::IS_PLAYER_FREE_AIMING(0)) || PED::IS_PED_SHOOTING(m)) { v.trespass = true; r.knows = 1.f; logf("trespassing in %s: a stranger who stays", v.k->home->name); }
+            return;
+        }
         if (PED::IS_PED_SHOOTING(m)) r.knows = std::max(r.knows, rules::wake(rules::Noise::Shot, d));
         r.knows = rules::notice(r.knows, s, seconds);
         if (g_set.debug && now() - r.logged > 1500) { r.logged = now(); logf("  sense: %.1f m, sight %d, clear %d, facing %.2f, hears %d, asleep %d, knows %.2f", d, sight, clear, facing, s.hears, s.asleep, r.knows); }
@@ -542,9 +572,36 @@ bool wall(const Vector3& from, float a, float far_, Vector3& hit, Vector3& norma
     hit = at; normal = n; if (thing) *thing = what;
     return struck != 0;
 }
+constexpr int kBox = 1000;                                                  // whose button: that of the alarm box
 void takeButton(Visit& v) {
     if (v.button && vh::invoke<BOOL>(0xBF3072E0CFFAE89Eull, v.button)) vh::invoke<void>(0x00F6E2618E1D85F7ull, v.button);
-    v.button = 0;
+    v.button = 0; v.buttonFor = -1; v.pressed = false;
+}
+void offer(Visit& v, int whose, const Vector3& at, const char* words) {     // the plain press of the game, with words of our own (VISE)
+    if (v.button && v.buttonFor == whose) return;
+    takeButton(v); Vector3 none; v.buttonFor = whose;
+    v.button = vh::invoke<int>(0x80354D9FD1E3C19Full, 0x86466347u, at, Entity{}, none, FALSE, FALSE, 0, FALSE);
+    if (v.button) { vh::invoke<void>(0x5649534549505431ull, v.button, reinterpret_cast<uint64_t>(words)); vh::invoke<void>(0x1E2183CFA8476A5Bull, v.button); }
+    if (whose == kBox) logf("the box: button %d", v.button);
+}
+bool wantsAway() { return std::fabs(PAD::GET_CONTROL_NORMAL(0, 0x4D8FB4C1u)) > .4f || std::fabs(PAD::GET_CONTROL_NORMAL(0, 0xFDA83190u)) > .4f; }   // INPUT_MOVE_LR, INPUT_MOVE_UD
+void handsOff(Visit& v) { if (v.job.on()) TASK::CLEAR_PED_TASKS(me(), TRUE, FALSE); v.job = Job{}; v.jobFor = -1; }
+void handsOn(Visit& v, int whose, const Vector3& stand, float face, Hash how) {
+    takeButton(v); v.job = Job{}; v.job.stand = stand; v.job.face = face; v.job.how = how; v.job.walk = now(); v.jobFor = whose;
+    straightTo(me(), stand, 1.f, 1500);
+}
+float atWork(Visit& v) {                                                    // how long they are at it, in seconds; below 0: they let go
+    Job& j = v.job; const Vector3 m = where(me()); const float off = std::hypot(m.x - j.stand.x, m.y - j.stand.y);
+    if (j.walk) {                                                           // a step or two, and then the hands
+        if (off > .22f && now() - j.walk < 1400) return 0;
+        if (off > .9f) { logf("the hands: could not get there, %.1f m", off); handsOff(v); return -1; }
+        j.walk = 0; j.began = now(); ENTITY::SET_ENTITY_HEADING(me(), j.face); TASK::TASK_START_SCENARIO_IN_PLACE_HASH(me(), j.how, -1, TRUE, 0, j.face, FALSE);
+        logf("the hands: at it, %.2f m off", off);
+        return 0;
+    }
+    const bool works = PED::IS_PED_USING_SCENARIO_HASH(me(), j.how); const uint64_t t = now() - j.began;
+    if (off > 1.2f || PED::IS_PED_RAGDOLL(me()) || (t > 700 && (wantsAway() || !works))) { logf("the hands: let go after %.1f s, %.1f m off, at work %d", float(t) / 1000.f, off, works); handsOff(v); return -1; }
+    return float(t) / 1000.f;
 }
 void hangBox(Visit& v) {
     if (v.box.valid() && !v.boxSure && v.inside) {                          // it was hung from outside, maybe before the inside was all there: is there a wall behind it?
@@ -552,17 +609,22 @@ void hangBox(Visit& v) {
         if (!wall(e, std::atan2(-v.boxFaces.y, -v.boxFaces.x), .6f, h, n) || std::abs(std::hypot(h.x - e.x, h.y - e.y) - .3f) > .06f) { logf("alarm box: not on the wall, again"); takeButton(v); remove(v.box); v.boxAt = 0; }
     }
     if (v.box.valid() || v.boxTries >= 30 || now() < v.boxAt || v.net.empty()) return;
-    const Vector3 m = where(me()); const Door* door = nullptr; float bd = 14.f;
-    for (const Door* o : v.k->doors) if (const float d = apart(m, o->x, o->y, o->z + 1.f); d < bd) bd = d, door = o;
-    if (!door) return;
-    ++v.boxTries; v.boxAt = now() + 700;
-    float best = 99.f; Vector3 on, facing; int hits = 0; const uint64_t began = GetTickCount64();
-    if (!v.open && !v.inside) {                                             // shut: what is there now is the door itself, and no place for a box once it has swung open
+    const uint64_t began = GetTickCount64();
+    if (!v.scan.door) {
+        const Vector3 m = where(me()); float bd = 14.f;
+        for (const Door* o : v.k->doors) if (const float d = apart(m, o->x, o->y, o->z + 1.f); d < bd) bd = d, v.scan.door = o;
+        if (!v.scan.door) return;
+        ++v.boxTries;
+    }
+    const Door* door = v.scan.door; float& best = v.scan.best; Vector3 &on = v.scan.on, &facing = v.scan.facing; int& hits = v.scan.hits;
+    if (v.scan.at == 0 && !v.open && !v.inside) {                                             // shut: what is there now is the door itself, and no place for a box once it has swung open
         const ways::At* near_ = nullptr; float nd = 6.f;
         for (const ways::At& p : v.net.at) if (const float o = std::hypot(p.x - door->x, p.y - door->y); o < nd && std::abs(p.z - door->z - 1.f) < 1.4f) nd = o, near_ = &p;
         if (near_) { Vector3 e, h, n; e.x = near_->x; e.y = near_->y; e.z = door->z + 1.f; wall(e, std::atan2(door->y - e.y, door->x - e.x), nd + .4f, h, n, &v.doorThing); }
     }
-    for (const ways::At& p : v.net.at) {
+    for (++v.scan.looks; v.scan.at < v.net.at.size(); ++v.scan.at) {        // every look costs time of the game: at most some 12 ms of it at once
+        if (GetTickCount64() - began > 12) { v.scan.spent += GetTickCount64() - began; return; }
+        const ways::At& p = v.net.at[v.scan.at];
         const float off = std::hypot(p.x - door->x, p.y - door->y);
         if (off > 3.8f || std::abs(p.z - door->z - 1.f) > 1.4f) continue;
         Vector3 eye; eye.x = p.x; eye.y = p.y; eye.z = door->z + 1.25f;
@@ -579,38 +641,42 @@ void hangBox(Visit& v) {
             if (flat) best = from + to * .3f, on = h, facing = n;
         }
     }
-    if (!hits) { v.boxAt = now() + 1500; if (v.boxTries < 29) return; }
-    if (best > 90.f) { if (v.boxTries == 30) logf("no wall for the alarm box, %d hits", hits); return; }
-    Vector3 at = on; at.x += facing.x * .004f; at.y += facing.y * .004f; at.z = door->z;
+    v.boxAt = now() + 700; const Scan done = v.scan; v.scan = Scan{};       // the next look starts anew
+    if (!done.hits) { v.boxAt = now() + 1500; if (v.boxTries < 29) return; }
+    if (done.best > 90.f) { if (v.boxTries == 30) logf("no wall for the alarm box, %d hits", done.hits); return; }
+    const Vector3 on2 = done.on, facing2 = done.facing; Vector3 at = on2; at.x += facing2.x * .004f; at.y += facing2.y * .004f; at.z = door->z;
     if (!spawnObject(modelKey("prop_am_alarm_keypad_01a"), at, &v.box) || !exists(v.box)) { v.box = Object{}; return; }
     ENTITY::FREEZE_ENTITY_POSITION(v.box, TRUE); ENTITY::SET_ENTITY_COORDS_NO_OFFSET(v.box, at, FALSE, FALSE, FALSE, 0.f);
-    ENTITY::SET_ENTITY_HEADING(v.box, std::atan2(facing.x, -facing.y));
-    v.boxSpot = on; v.boxFaces = facing; v.boxSure = v.inside; logf("alarm box at %.2f %.2f %.2f facing %.2f %.2f, %.1f m from the door, look %d, %d ms, door known %d", at.x, at.y, at.z, facing.x, facing.y, std::hypot(on.x - door->x, on.y - door->y), v.boxTries, int(GetTickCount64() - began), v.doorThing.valid());
+    ENTITY::SET_ENTITY_HEADING(v.box, std::atan2(facing2.x, -facing2.y));
+    v.boxSpot = on2; v.boxFaces = facing2; v.boxSure = v.inside; logf("alarm box at %.2f %.2f %.2f facing %.2f %.2f, %.1f m from the door, look %d, %d ms in %d bits, door known %d", at.x, at.y, at.z, facing2.x, facing2.y, std::hypot(on2.x - door->x, on2.y - door->y), v.boxTries, int(done.spent + GetTickCount64() - began), done.looks, v.doorThing.valid());
 }
+constexpr float kReach = .55f;                                             // how far from the wall one stands at the keys
 void cutAlarm(Visit& v) {  // a button of the game at the box; then it takes a while, and the residents do not wait
     if (!v.box.valid()) return;
-    const float d = std::hypot(where(me()).x - v.boxSpot.x, where(me()).y - v.boxSpot.y);
-    if (!v.alarm.on || v.cut) return takeButton(v);
-    if (v.cutting) {
-        if (d > 1.6f || PED::IS_PED_RAGDOLL(me())) { v.cutting = 0; logf("the box: let go"); if (g_set.messages) say("You let go of the alarm box."); return; }
-        if (float(now() - v.cutting) / 1000.f < v.alarm.cut()) return;
-        v.cut = true; v.alarm.on = false; v.sound.stop(); logf("the alarm is off at %.1f s", v.alarm.t);
+    const bool mine = v.jobFor == kBox;
+    if (!v.alarm.on || v.cut) { if (mine) handsOff(v); if (v.buttonFor == kBox) takeButton(v); return; }
+    if (mine) {
+        const float t = atWork(v);
+        if (t < 0) { if (g_set.messages) say("You let go of the alarm box."); return; }
+        if (t < v.alarm.cut()) return;
+        v.cut = true; v.alarm.on = false; v.sound.stop(); handsOff(v); logf("the alarm is off at %.1f s", v.alarm.t);
         if (g_set.messages) say(v.alarm.called ? "The alarm is off, but the police already know." : "The alarm is off. Nobody was warned.");
         return;
     }
-    if (d < 2.f && !v.button) {                                             // the plain press of the game, with words of our own (VISE)
-        Vector3 at = v.boxSpot, none;
-        v.pressed = false; v.button = vh::invoke<int>(0x80354D9FD1E3C19Full, 0x86466347u, at, Entity{}, none, FALSE, FALSE, 0, FALSE);
-        if (v.button) { vh::invoke<void>(0x5649534549505431ull, v.button, reinterpret_cast<uint64_t>("SWITCH OFF ALARM")); vh::invoke<void>(0x1E2183CFA8476A5Bull, v.button); }
-        logf("the box: button %d", v.button);
+    if (v.job.on()) return;
+    const float d = std::hypot(where(me()).x - v.boxSpot.x, where(me()).y - v.boxSpot.y);
+    if (d < 2.f) offer(v, kBox, v.boxSpot, "SWITCH OFF ALARM");
+    if (d > 2.6f && v.buttonFor == kBox) takeButton(v);
+    if (v.pressed && v.buttonFor == kBox) {
+        Vector3 stand = v.boxSpot; stand.x += v.boxFaces.x * kReach; stand.y += v.boxFaces.y * kReach; stand.z = where(me()).z;
+        logf("the box: started"); handsOn(v, kBox, stand, std::atan2(v.boxFaces.x, -v.boxFaces.y), kKeys);
+        if (g_set.messages) say("You work on the alarm box. Walk away to let go.");
     }
-    if (d > 2.6f) takeButton(v);
-    if (v.pressed) { v.pressed = false; takeButton(v); v.cutting = now(); logf("the box: started"); if (g_set.messages) say("You work on the alarm box. Stay with it."); }
 }
 void leave() {
     if (!g_v) return;
     if (g_v->alarm.on && !g_v->alarm.called) police(*g_v, 2, "the alarm of the home before", std::max(.1f, rules::Alarm::kCalls - g_v->alarm.t));
-    takeButton(*g_v); if (g_v->box.valid()) remove(g_v->box);
+    handsOff(*g_v); takeButton(*g_v); if (g_v->box.valid()) remove(g_v->box);
     int left = 0;
     for (Thing& t : g_v->things) if (!t.taken) { ++left; remove(t.prop); }
     if (g_v->taken) { g_book.done[g_v->k->home->name] = g_book.minutes; g_book.save(); }
