@@ -39,6 +39,7 @@ Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors,
 | `alarm_volume` | how loud, 0 to 100 | 50 |
 | `police` | calls and alarms bring the police | 1 |
 | `residents` | the people notice you | 1 |
+| `nobody_home` | at times nobody is in | 1 |
 | `empty_for_minutes` | minutes of play before there is something again | 336 |
 
 ## Not in it yet

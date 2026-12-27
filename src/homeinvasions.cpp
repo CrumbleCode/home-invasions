@@ -83,11 +83,11 @@ struct Sound {
     ~Sound() { stop(); }
 };
 
-struct Settings { bool messages = true, alarms = true, police = true, residents = true; int emptyFor = 336; bool debug = false; int everybody = -1, calling = -1; float volume = .5f; } g_set;  // minutes of play: a week in the game
+struct Settings { bool messages = true, alarms = true, police = true, residents = true, nobodyHome = true; int emptyFor = 336; bool debug = false; int everybody = -1, calling = -1; float volume = .5f; } g_set;  // minutes of play: a week in the game
 void loadSettings() {
     const std::wstring f = g_dir + L"\\HomeInvasions.ini";
     auto on = [&](const wchar_t* k, int d) { return int(GetPrivateProfileIntW(L"HomeInvasions", k, d, f.c_str())); };
-    g_set = {on(L"messages", 1) != 0, on(L"alarms", 1) != 0, on(L"police", 1) != 0, on(L"residents", 1) != 0, std::max(0, on(L"empty_for_minutes", 336)), on(L"debug", 0) != 0, on(L"everybody", -1), on(L"everybody_calls", -1), float(std::clamp(on(L"alarm_volume", 50), 0, 100)) / 100.f};
+    g_set = {on(L"messages", 1) != 0, on(L"alarms", 1) != 0, on(L"police", 1) != 0, on(L"residents", 1) != 0, on(L"nobody_home", 1) != 0, std::max(0, on(L"empty_for_minutes", 336)), on(L"debug", 0) != 0, on(L"everybody", -1), on(L"everybody_calls", -1), float(std::clamp(on(L"alarm_volume", 50), 0, 100)) / 100.f};
 }
 
 // ---- The game
@@ -195,7 +195,7 @@ struct Thing { Object prop; int item; bool taken = false; };
 struct Visit {
     const Known* k = nullptr; ways::Net net;
     bool wasLocked = false, open = false, inside = false, out = false, trespass = false, stocked = false, scouted = false;
-    std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; Object box; Vector3 boxSpot; int boxTries = 0, button = 0; uint64_t boxAt = 0, cutting = 0; bool cut = false, beeped = false, loud = false; uint64_t loudAt = 0, brokeAt = 0; Sound sound;
+    std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; Object box; Entity doorThing; Vector3 boxSpot, boxFaces; bool boxSure = false, pressed = false; int boxTries = 0, button = 0; uint64_t boxAt = 0, cutting = 0; bool cut = false, beeped = false, loud = false; uint64_t loudAt = 0, brokeAt = 0; Sound sound;
     int taken = 0, worth = 0; uint64_t atDoor = 0, began = now();
 };
 std::unique_ptr<Visit> g_v;
@@ -216,7 +216,7 @@ void whoIsOut() {  // tells VI Interiors which people are out now; who is in alr
     const int hour = CLOCK::GET_CLOCK_HOURS(), day = today(), at = day * 24 + hour;
     if (!g_away || at == last) return;
     last = at; int out = 0;
-    for (const Known& k : g_homes) { const bool a = g_set.residents && rules::nobodyIn(rules::rhythmOf(*k.home), day, hour); g_away(k.vi, a); out += a; }
+    for (const Known& k : g_homes) { const bool a = g_set.residents && g_set.nobodyHome && rules::nobodyIn(rules::rhythmOf(*k.home), day, hour); g_away(k.vi, a); out += a; }
     if (g_set.debug) logf("%d:00, nobody in at %d of %zu homes", hour, out, g_homes.size());
 }
 void stock(Visit& v) {
@@ -279,7 +279,9 @@ template <int N> bool sayOne(const Ped& p, const uint32_t (&lines)[N], int from 
 void turnTo(Resident& r, rules::Character c, const char* why) {             // somebody changes their mind: from here on they are like that
     static const char* const names[] = {"flees", "hides", "gives up", "fights", "is armed", "shouts"};
     logf("resident %s: %s", names[int(c)], why);
-    r.is = c; r.since = std::max<uint64_t>(1, now() - 1000); r.way.clear(); r.settled = r.leaving = false; r.gunpoint = 0; r.chasing = r.fightsFrom = 0;
+    if (c != rules::Character::Flees && c != rules::Character::Hides) r.calls = false;
+    r.is = c; r.since = std::max<uint64_t>(1, now() - 1000); r.way.clear(); r.settled = r.leaving = false; r.gunpoint = 0; r.chasing = r.fightsFrom = 0; r.onTheSpot = false;
+    PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, FALSE);
 }
 void act(Resident& r) {
     using C = rules::Character;
@@ -532,27 +534,41 @@ void scout(Visit& v) {  // standing still at the door
     say(t.c_str());
 }
 // The alarm box: the game's own key panel, on a wall near the door. Nobody made places for it, so the mod looks for a piece of wall when the home is there.
-bool wall(const Vector3& from, float a, float far_, Vector3& hit, Vector3& normal) {
+bool wall(const Vector3& from, float a, float far_, Vector3& hit, Vector3& normal, Entity* thing = nullptr) {
     Vector3 to = from; to.x += std::cos(a) * far_; to.y += std::sin(a) * far_;
     const int test = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, 1 | 16 | 256, me(), 7);
     alignas(16) int struck = 0; alignas(16) Vector3 at, n; alignas(16) Entity what{};
     vh::invoke<Hash>(0xAEF704E212175383ull, test, reinterpret_cast<uint64_t>(&struck), reinterpret_cast<uint64_t>(&at), reinterpret_cast<uint64_t>(&n), reinterpret_cast<uint64_t>(&what), FALSE);
-    hit = at; normal = n; return struck != 0;
+    hit = at; normal = n; if (thing) *thing = what;
+    return struck != 0;
+}
+void takeButton(Visit& v) {
+    if (v.button && vh::invoke<BOOL>(0xBF3072E0CFFAE89Eull, v.button)) vh::invoke<void>(0x00F6E2618E1D85F7ull, v.button);
+    v.button = 0;
 }
 void hangBox(Visit& v) {
-    if (v.box.valid() || v.boxTries >= 12 || now() < v.boxAt || v.net.empty()) return;
-    const Vector3 m = where(me()); const Door* door = nullptr; float bd = 9.f;
+    if (v.box.valid() && !v.boxSure && v.inside) {                          // it was hung from outside, maybe before the inside was all there: is there a wall behind it?
+        v.boxSure = true; Vector3 e = v.boxSpot, h, n; e.x += v.boxFaces.x * .3f; e.y += v.boxFaces.y * .3f;
+        if (!wall(e, std::atan2(-v.boxFaces.y, -v.boxFaces.x), .6f, h, n) || std::abs(std::hypot(h.x - e.x, h.y - e.y) - .3f) > .06f) { logf("alarm box: not on the wall, again"); takeButton(v); remove(v.box); v.boxAt = 0; }
+    }
+    if (v.box.valid() || v.boxTries >= 30 || now() < v.boxAt || v.net.empty()) return;
+    const Vector3 m = where(me()); const Door* door = nullptr; float bd = 14.f;
     for (const Door* o : v.k->doors) if (const float d = apart(m, o->x, o->y, o->z + 1.f); d < bd) bd = d, door = o;
     if (!door) return;
     ++v.boxTries; v.boxAt = now() + 700;
-    float best = 99.f; Vector3 on, facing; int hits = 0;
+    float best = 99.f; Vector3 on, facing; int hits = 0; const uint64_t began = GetTickCount64();
+    if (!v.open && !v.inside) {                                             // shut: what is there now is the door itself, and no place for a box once it has swung open
+        const ways::At* near_ = nullptr; float nd = 6.f;
+        for (const ways::At& p : v.net.at) if (const float o = std::hypot(p.x - door->x, p.y - door->y); o < nd && std::abs(p.z - door->z - 1.f) < 1.4f) nd = o, near_ = &p;
+        if (near_) { Vector3 e, h, n; e.x = near_->x; e.y = near_->y; e.z = door->z + 1.f; wall(e, std::atan2(door->y - e.y, door->x - e.x), nd + .4f, h, n, &v.doorThing); }
+    }
     for (const ways::At& p : v.net.at) {
         const float off = std::hypot(p.x - door->x, p.y - door->y);
         if (off > 3.8f || std::abs(p.z - door->z - 1.f) > 1.4f) continue;
         Vector3 eye; eye.x = p.x; eye.y = p.y; eye.z = door->z + 1.25f;
         for (int k = 0; k < 24; ++k) {
-            const float a = float(k) * .2618f; Vector3 h, n;
-            if (!wall(eye, a, 1.7f, h, n) || std::abs(n.z) > .1f) continue;
+            const float a = float(k) * .2618f; Vector3 h, n; Entity thing{};
+            if (!wall(eye, a, 1.7f, h, n, &thing) || std::abs(n.z) > .1f || (v.doorThing.valid() && thing == v.doorThing)) continue;
             const float to = std::hypot(h.x - eye.x, h.y - eye.y), from = std::hypot(h.x - door->x, h.y - door->y); ++hits;
             if (from < .55f || to < .45f || from + to * .3f >= best) continue;   // not on the door itself, and with room to stand before it
             bool flat = true;                                               // a wall, not the edge of one, or a lamp
@@ -563,16 +579,13 @@ void hangBox(Visit& v) {
             if (flat) best = from + to * .3f, on = h, facing = n;
         }
     }
-    if (best > 90.f) { if (v.boxTries == 12) logf("no wall for the alarm box, %d hits", hits); return; }
+    if (!hits) { v.boxAt = now() + 1500; if (v.boxTries < 29) return; }
+    if (best > 90.f) { if (v.boxTries == 30) logf("no wall for the alarm box, %d hits", hits); return; }
     Vector3 at = on; at.x += facing.x * .004f; at.y += facing.y * .004f; at.z = door->z;
     if (!spawnObject(modelKey("prop_am_alarm_keypad_01a"), at, &v.box) || !exists(v.box)) { v.box = Object{}; return; }
     ENTITY::FREEZE_ENTITY_POSITION(v.box, TRUE); ENTITY::SET_ENTITY_COORDS_NO_OFFSET(v.box, at, FALSE, FALSE, FALSE, 0.f);
     ENTITY::SET_ENTITY_HEADING(v.box, std::atan2(facing.x, -facing.y));
-    v.boxSpot = on; logf("alarm box at %.2f %.2f %.2f facing %.2f %.2f, %.1f m from the door, look %d", at.x, at.y, at.z, facing.x, facing.y, std::hypot(on.x - door->x, on.y - door->y), v.boxTries);
-}
-void takeButton(Visit& v) {
-    if (v.button && vh::invoke<BOOL>(0xBF3072E0CFFAE89Eull, v.button)) vh::invoke<void>(0x00F6E2618E1D85F7ull, v.button);
-    v.button = 0;
+    v.boxSpot = on; v.boxFaces = facing; v.boxSure = v.inside; logf("alarm box at %.2f %.2f %.2f facing %.2f %.2f, %.1f m from the door, look %d, %d ms, door known %d", at.x, at.y, at.z, facing.x, facing.y, std::hypot(on.x - door->x, on.y - door->y), v.boxTries, int(GetTickCount64() - began), v.doorThing.valid());
 }
 void cutAlarm(Visit& v) {  // a button of the game at the box; then it takes a while, and the residents do not wait
     if (!v.box.valid()) return;
@@ -587,12 +600,12 @@ void cutAlarm(Visit& v) {  // a button of the game at the box; then it takes a w
     }
     if (d < 2.f && !v.button) {                                             // the plain press of the game, with words of our own (VISE)
         Vector3 at = v.boxSpot, none;
-        v.button = vh::invoke<int>(0x80354D9FD1E3C19Full, 0x86466347u, at, Entity{}, none, FALSE, FALSE, 0, FALSE);
+        v.pressed = false; v.button = vh::invoke<int>(0x80354D9FD1E3C19Full, 0x86466347u, at, Entity{}, none, FALSE, FALSE, 0, FALSE);
         if (v.button) { vh::invoke<void>(0x5649534549505431ull, v.button, reinterpret_cast<uint64_t>("SWITCH OFF ALARM")); vh::invoke<void>(0x1E2183CFA8476A5Bull, v.button); }
         logf("the box: button %d", v.button);
     }
     if (d > 2.6f) takeButton(v);
-    if (v.button && vh::invoke<BOOL>(0xBBCAC00C33D6CC3Cull, v.button)) { takeButton(v); v.cutting = now(); logf("the box: started"); if (g_set.messages) say("You work on the alarm box. Stay with it."); }
+    if (v.pressed) { v.pressed = false; takeButton(v); v.cutting = now(); logf("the box: started"); if (g_set.messages) say("You work on the alarm box. Stay with it."); }
 }
 void leave() {
     if (!g_v) return;
@@ -636,7 +649,7 @@ void tick(float seconds) {
             Ped p{}; static_assert(sizeof p == sizeof there[i]); memcpy(&p, &there[i], sizeof p);
             bool known = false; for (const Resident& r : v.people) known = known || memcmp(&r.ped, &p, sizeof p) == 0;
             if (!known) { Resident r; r.ped = p; const rules::Person w = rules::personOf(*v.k->home, int(v.people.size()));
-                r.is = g_set.everybody >= 0 ? rules::Character(g_set.everybody % 6) : w.is; r.calls = g_set.calling >= 0 ? g_set.calling != 0 : w.calls; r.nerve = w.nerve; v.people.push_back(r);
+                r.is = g_set.everybody >= 0 ? rules::Character(g_set.everybody % 6) : w.is; r.calls = (g_set.calling >= 0 ? g_set.calling != 0 : w.calls) && (r.is == rules::Character::Flees || r.is == rules::Character::Hides); r.nerve = w.nerve; v.people.push_back(r);
                 if (v.loud) loud(v, rules::Noise::AlarmLoud, &v.people.back());                              // somebody the game brings in only now was there all along
                 else if (v.brokeAt && now() - v.brokeAt < 60000) loud(v, rules::Noise::DoorBroken, &v.people.back());
             }
@@ -657,7 +670,7 @@ void tick(float seconds) {
         else if ((r.is == C::Fights && r.nerve < .4f) || (r.is == C::Hides && !r.calls && r.nerve > .5f)) turnTo(r, C::Flees, "it is serious now");
     }
     for (size_t i = 0; i < v.people.size(); ++i) resident(v, v.people[i], seconds);
-    if (v.alarm.there && g_set.alarms && (v.inside || v.open)) hangBox(v), cutAlarm(v);
+    if (v.alarm.there && g_set.alarms) { hangBox(v); cutAlarm(v); }
     if (v.alarm.on) {
         if (!v.beeped) { v.beeped = true; v.sound.loop(L"beep.wav", at, 14.f, g_set.volume * .5f); if (g_set.messages) say("The alarm box by the door is beeping. Switch it off, or be quick."); }
         if (v.alarm.tick(seconds)) police(v, 2, "the alarm");
@@ -681,7 +694,11 @@ void script() {
     if (g_vi.Api() < 3) say("Home Invasions: update VI Interiors to 0.7.1-win.11 or newer for the homes that only a snap gun opens.");
     uint64_t last = GetTickCount64(), saved = now(); int gone = 0; Vector3 place{};      // for how many looks there was no player: a save loads
     for (;;) {
-        scriptWait(100);
+        for (const uint64_t from = GetTickCount64(); g_v && g_v->button && GetTickCount64() - from < 100;) {   // the game tells of a press for one frame only
+            scriptWait(0);
+            if (vh::invoke<BOOL>(0xBBCAC00C33D6CC3Cull, g_v->button)) g_v->pressed = true;
+        }
+        if (!g_v || !g_v->button) scriptWait(100);
         const uint64_t before = last; const Vector3 stood = place;
         const uint64_t real = GetTickCount64(), passed = std::min<uint64_t>(1000, real - last); last = g_beat = real;
         const uint64_t t = g_clock += passed; const float seconds = float(passed) / 1000.f;
