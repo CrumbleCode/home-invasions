@@ -105,7 +105,7 @@ inline float findsOut(Noise n, float metres, bool asleep, float roll) {
 }
 
 // ---- The call and the alarm.
-constexpr float kDial = 15.f;                 // seconds with the phone before the police know; a threat or a blow stops it
+constexpr float kDial = 20.f;                 // seconds with the phone before the police know; a threat or a blow stops it
 constexpr float kPoliceAfterCall = 25.f;      // and before they are sent
 struct Alarm {
     bool there = false, on = false, called = false;
