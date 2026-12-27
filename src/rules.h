@@ -70,8 +70,7 @@ inline int worthOf(const std::vector<int>& things) { int w = 0; for (int i : thi
 
 // ---- What a home is, always the same.
 struct Facts { bool alarm, pickOnly; };
-inline const char* const kStaysOpen[] = {"int_home_tw4_31_04b"};   // the game does not let go of this door once it is locked, so VI Interiors 0.7.1-win.12 leaves it open and so do we
-inline Facts facts(const Home& h) { Dice d{hashOf(h.name)}; const KindRules& r = of(h.kind); Facts f; f.alarm = d.chance(r.alarm); f.pickOnly = d.chance(r.pickOnly); for (const char* n : kStaysOpen) if (hashOf(n) == hashOf(h.name)) f.pickOnly = false; return f; }
+inline Facts facts(const Home& h) { Dice d{hashOf(h.name)}; const KindRules& r = of(h.kind); Facts f; f.alarm = d.chance(r.alarm); f.pickOnly = d.chance(r.pickOnly); return f; }
 
 // ---- Residents: each their own character, always the same.
 enum class Character { Flees, Hides, GivesUp, Fights, Armed };
