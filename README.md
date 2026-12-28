@@ -2,6 +2,10 @@
 
 <p align="center"><img src="assets/cover.jpg" alt="Home Invasions: the logo above a dark figure before a house with lit windows, at night" width="100%"></p>
 
+<p align="center">
+  <a href="https://aviary.at/open/?mod=home-invasions"><img src="https://aviary.at/img/install-badge.svg" alt="Install with aVIary" height="36"></a>
+</p>
+
 Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors, which gives the houses their insides.
 
 > [!CAUTION]
@@ -27,6 +31,8 @@ Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors,
 </p>
 
 ## You need
+The easiest way is the button at the top: [aVIary](https://aviary.at), a mod manager for GTA VI, puts what is needed in place too.
+
 - VI Interiors 0.7.1-win.11 or newer; from 0.7.1-win.13 on there are also homes where nobody is in. Most homes are in its addition "147 More Homes"; the mod uses the ones you have
 - VISE
 
