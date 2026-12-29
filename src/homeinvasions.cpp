@@ -205,7 +205,7 @@ bool findHomes() {
 struct Resident {
     bool calls = false, dead = false, settled = false, shaken = false, seen = false; float nerve = 0, gunpoint = 0; uint64_t patience = 0, shoutAt = 0;
     Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false, onTheSpot = false;
-    float dialled = 0; bool out = false; uint64_t downAt = 0, downLog = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
+    float dialled = 0; bool out = false; uint64_t againAt = 0, downAt = 0, downLog = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
     float held = 0; uint64_t logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
     uint64_t fightsFrom = 0, chaseAt = 0, chasing = 0, nearerAt = 0, roundUntil = 0; float nearest = 0; ways::At goal;   // with bare hands: when to come after the player again, since when, and when to go round what is in the way
     std::vector<ways::At> way; size_t step = 0; uint64_t legAt = 0, closerAt = 0; float closest = 0; bool leaving = false, again = false;   // the way they go, and if it is out of the home
@@ -515,7 +515,7 @@ void resident(Visit& v, Resident& r, float seconds) {
         if (r.is == C::GivesUp) TASK::TASK_COWER(r.ped, 90000, m, 0);   // hands up does nothing in this game
         if (r.is == C::Fights || r.is == C::Armed) {
             if (r.is == C::Armed) { arm(r); PED::SET_PED_ACCURACY(r.ped, 25); }
-            for (int f : {7, 43, 46}) PED::SET_PED_COMBAT_ATTRIBUTES(r.ped, f, TRUE);   // fights on, and does not run from it
+            for (int f : {5, 7, 43, 46}) PED::SET_PED_COMBAT_ATTRIBUTES(r.ped, f, TRUE);   // fights on, and does not run from it
             PED::SET_PED_FLEE_ATTRIBUTES(r.ped, 0, FALSE);
             if (r.is == C::Fights) PED::SET_PED_COMBAT_ABILITY(r.ped, 2), PED::SET_PED_COMBAT_MOVEMENT(r.ped, 2);   // comes closer, and does not wait
             vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
@@ -533,8 +533,19 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (r.is == C::Fights && r.nerve < rules::kBrave && r.fightsFrom && PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped)) {   // in the fight, and then a gun
         if ((r.gunpoint += seconds) > .7f) { sayOne(r.ped, kFear); stay(r); turnTo(r, C::GivesUp, "a gun in the fight"); return; }
     }
+    if ((r.is == C::Fights || r.is == C::Armed) && r.fightsFrom && !stopped(r) && !r.chasing && r.way.empty() && now() - r.fightsFrom > 1200 && now() > r.againAt) {   // the game's own fear can take the fight out of their hands: then once more, and without it
+        r.againAt = now() + 1500;
+        const bool fighting = PED::IS_PED_IN_COMBAT(r.ped, m), gun = r.is == C::Armed && WEAPON::HAS_PED_GOT_WEAPON(r.ped, kPistol, 0, FALSE), drawn = WEAPON::IS_PED_ARMED(r.ped, 4);
+        if (g_set.debug) logf("  sense: %s, %.1f m, clear %d, combat %d, melee %d, gun %d drawn %d, shoots %d, player health %d", r.is == C::Armed ? "armed" : "fights", d, clearTo(r.ped, m), fighting, PED::IS_PED_IN_MELEE_COMBAT(r.ped), gun, drawn, PED::IS_PED_SHOOTING(r.ped), ENTITY::GET_ENTITY_HEALTH(m));
+        PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, TRUE);
+        if (gun && !drawn) vh::invoke<void>(IN_HAND, r.ped, kPistol, TRUE, 0, FALSE, FALSE, 0);
+        if (!fighting) {
+            logf("resident had stopped fighting: again"); vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); PED::SET_PED_FLEE_ATTRIBUTES(r.ped, 0, FALSE);
+            if (gun) vh::invoke<void>(IN_HAND, r.ped, kPistol, TRUE, 0, FALSE, FALSE, 0);
+            vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0); PED::SET_PED_KEEP_TASK(r.ped, TRUE);
+        }
+    }
     if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped) && !WEAPON::IS_PED_ARMED(r.ped, 4)) {   // left alone they take the stance two steps away and wait: up to the player, and then the game's own fight
-        if (g_set.debug && now() - r.logged > 1500) { r.logged = now(); logf("  sense: fights, %.1f m, clear %d, combat %d, melee %d, hits out %d, player health %d", d, clearTo(r.ped, m), PED::IS_PED_IN_COMBAT(r.ped, m), PED::IS_PED_IN_MELEE_COMBAT(r.ped), PED::IS_PED_RUNNING_MELEE_TASK(r.ped), ENTITY::GET_ENTITY_HEALTH(m)); }
         const Vector3 to = where(m);
         const bool clear = std::abs(to.z - where(r.ped).z) < 1.f && clearTo(r.ped, m);
         const bool close = (d < 1.25f && clear) || (d < .8f && std::abs(to.z - where(r.ped).z) < 1.f);                                   // not through a wall
