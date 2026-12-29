@@ -32,7 +32,7 @@ constexpr uint64_t SET_WANTED = 0x88C97E5E37D82C5Full;                          
 constexpr uint64_t DELETE_ENTITY = 0x42E65B68B32C7387ull;                                     // (address of the handle)
 constexpr uint64_t CLEAR_AT_ONCE = 0x834CDF67555CB075ull;                                     // (ped, 1, 1): without it nobody leaves what VI Interiors has them do
 constexpr uint64_t TASK_COMBAT_PED = 0xF8453B7B0E991B7Bull;
-constexpr Hash kKeys = 0x873C02E9u;                                                           // the scenario "prop atm withdrawal male average": somebody who presses keys on a wall
+constexpr Hash kKeys = 0x821E9167u;                                                           // "generator repair": bent over something at waist height, both hands at it: a safe on a cabinet
 constexpr Hash kPanel = 0xDBD1D6A9u;                                                          // "prop parkingmeterdigital male average": one hand on a small panel at chest height
 constexpr Hash kPhone = 0xA98783F1u;                                                          // the scenario "stand cellphone male average"
 constexpr Hash kAsleep = 0xCFA764BCu;                                                         // lying in bed: what VI Interiors has people do at night
@@ -206,7 +206,7 @@ bool findHomes() {
 struct Resident {
     bool calls = false, dead = false, settled = false, shaken = false, seen = false; float nerve = 0, gunpoint = 0; uint64_t patience = 0, shoutAt = 0;
     Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false, onTheSpot = false;
-    float dialled = 0; bool out = false; bool brace = false; int playerHealth = 0; uint64_t idleFrom = 0, drawAt = 0, againAt = 0, downAt = 0, downLog = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
+    float dialled = 0; bool out = false; uint64_t landsAt = 0, swingAt = 0, swingTill = 0; int playerHealth = 0; uint64_t idleFrom = 0, drawAt = 0, againAt = 0, downAt = 0, downLog = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
     float held = 0; uint64_t logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
     uint64_t fightsFrom = 0, chaseAt = 0, chasing = 0, nearerAt = 0, roundUntil = 0; float nearest = 0; ways::At goal;   // with bare hands: when to come after the player again, since when, and when to go round what is in the way
     std::vector<ways::At> way; size_t step = 0; uint64_t legAt = 0, closerAt = 0; float closest = 0; bool leaving = false, again = false;   // the way they go, and if it is out of the home
@@ -353,6 +353,47 @@ constexpr uint32_t kFear[] = {0x3780E306u, 0xCC882343u, 0x7F1A575Au, 0x5826C8E7u
 template <int N> bool sayOne(const Ped& p, const uint32_t (&lines)[N], int from = 0) {
     for (int i = 0; i < N; ++i) if (speak(p, lines[(from + i) % N])) return true;
     return false;
+}
+// A blow, inside a home. The game's own fights stop at the stance there, whoever it is and whatever they are told; outside the same people hit (NATIVE.md).
+// So here the mod gives the blow: one of the game's own punches, and it hurts when the fist gets there, if the player still stands before it.
+constexpr float kFist = 1.45f; constexpr int kBlowHurts = 7;
+constexpr const char* kPunches = "gameplay@melee@unarmed@chr_avg@male@combat";
+constexpr const char* kPunch[] = {"att_d2_jab_v1", "att_d2_straight_v1", "att_d2_hook_v1", "att_d2_uppercut_v1"};
+constexpr uint32_t joaat(const char* t) { uint32_t h = 0; for (; *t; ++t) { h += uint8_t(*t); h += h << 10; h ^= h >> 6; } h += h << 3; h ^= h >> 11; return h + (h << 15); }
+bool punches() { STREAMING::REQUEST_ANIM_DICT(int(joaat(kPunches))); return STREAMING::HAS_ANIM_DICT_LOADED(int(joaat(kPunches))); }
+void swing(Resident& r, const char* clip) {                                 // the block as the game's scripts fill it
+    alignas(16) uint8_t b[0x100] = {}; const auto put = [&](int at, const void* v, size_t n) { memcpy(b + 8 + at, v, n); };
+    const uint32_t ids[] = {joaat(kPunches), joaat(clip)}; const float one = 1.f, blend = .125f, none = -1.f; const int32_t all = -1; const uint64_t flags[] = {0, 1, 0x8000};
+    put(0, ids, 8); put(12, &one, 4); put(16, &one, 4); put(24, &blend, 4); put(28, &blend, 4); put(32, &all, 4); put(48, flags, 24); put(72, &none, 4);
+    TASK::PLAY_ENTITY_SCRIPTED_ANIM(r.ped, reinterpret_cast<uint64_t>(b));
+}
+bool blows(Resident& r, float d, bool clear) {                              // true: they are busy with it
+    const Ped m = me(); const Vector3 a = where(r.ped), b = where(m);
+    if (r.landsAt && now() >= r.landsAt) {
+        r.landsAt = 0;
+        if (d < kFist + .2f && std::abs(a.z - b.z) < .9f && clear && !PED::IS_PED_RAGDOLL(r.ped)) { PED::APPLY_DAMAGE_TO_PED(m, kBlowHurts, 0, r.ped, FALSE, 0xA2719263u); AUDIO::PLAY_PAIN(m, 1, 0.f, FALSE, FALSE); logf("a blow lands, health %d", ENTITY::GET_ENTITY_HEALTH(m)); }
+        else logf("a blow misses, %.1f m", d);
+    }
+    if (now() < r.swingTill) return true;
+    if (d > kFist || !clear || std::abs(a.z - b.z) > .9f || now() < r.swingAt || !punches()) return false;
+    vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); ENTITY::SET_ENTITY_HEADING(r.ped, std::atan2(-(b.x - a.x), b.y - a.y));
+    swing(r, kPunch[now() / 7 % 4]); r.landsAt = now() + 330; r.swingTill = now() + 1000; r.swingAt = now() + 1500 + now() / 3 % 900; r.idleFrom = now();
+    return true;
+}
+void bareHands(Resident& r) {   // some have a gun of their own on them: who comes with their fists leaves it where it is
+    if (!WEAPON::IS_PED_ARMED(r.ped, 4)) return;
+    const uint32_t fists = WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH(r.ped); PED::SET_PED_COMBAT_ATTRIBUTES(r.ped, 6, FALSE);   // 6: always takes the best weapon
+    vh::invoke<void>(IN_HAND, r.ped, fists ? fists : 0xA2719263u, TRUE, 0, FALSE, FALSE, 0); if (g_set.debug) logf("  sense: puts their own gun away");
+}
+void attack(Resident& r) {   // somebody who goes for the player. Left to itself the game makes ordinary people run from this very order (NATIVE.md)
+    const Ped m = me();
+    PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, TRUE);
+    if (r.is == rules::Character::Fights) bareHands(r);
+    if (r.is == rules::Character::Fights) PED::SET_PED_COMBAT_ABILITY(r.ped, 2), PED::SET_PED_COMBAT_MOVEMENT(r.ped, 2);   // comes closer, and does not wait
+    vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 2, 0, 0);                    // 2: fight, whatever they are like
+    for (int f : {7, 23, 43}) PED::SET_PED_COMBAT_ATTRIBUTES(r.ped, f, TRUE);     // always fights, also bare hands against a gun, and does not run. After the order: it loads their own settings again
+    for (int f : {8, 15, 76, 90, 145}) PED::SET_PED_COMBAT_ATTRIBUTES(r.ped, f, FALSE);
+    if (r.is == rules::Character::Fights) PED::SET_PED_COMBAT_ATTRIBUTES(r.ped, 6, FALSE);
 }
 void turnTo(Resident& r, rules::Character c, const char* why) {             // somebody changes their mind: from here on they are like that
     static const char* const names[] = {"flees", "hides", "gives up", "fights", "is armed", "shouts"};
@@ -516,11 +557,8 @@ void resident(Visit& v, Resident& r, float seconds) {
         if (r.is == C::GivesUp) TASK::TASK_COWER(r.ped, 90000, m, 0);   // hands up does nothing in this game
         if (r.is == C::Fights || r.is == C::Armed) {
             if (r.is == C::Armed) { arm(r); PED::SET_PED_ACCURACY(r.ped, 25); }
-            for (int f : {5, 7, 43, 46}) PED::SET_PED_COMBAT_ATTRIBUTES(r.ped, f, TRUE);   // fights on, and does not run from it
-            PED::SET_PED_FLEE_ATTRIBUTES(r.ped, 0, FALSE);
-            if (r.is == C::Fights) PED::SET_PED_COMBAT_ABILITY(r.ped, 2), PED::SET_PED_COMBAT_MOVEMENT(r.ped, 2);   // comes closer, and does not wait
-            vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
-            r.fightsFrom = now(); r.chaseAt = now() + 1500;
+            attack(r);
+            r.fightsFrom = now(); r.chaseAt = now() + 2500;
         }
     }
     if (r.is == C::Blusters && r.patience && !stopped(r)) {                 // up to a few steps away, and shouting; who stays gets what was promised
@@ -534,6 +572,11 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (r.is == C::Fights && r.nerve < rules::kBrave && r.fightsFrom && PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped)) {   // in the fight, and then a gun
         if ((r.gunpoint += seconds) > .7f) { sayOne(r.ped, kFear); stay(r); turnTo(r, C::GivesUp, "a gun in the fight"); return; }
     }
+    if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped)) {
+        bareHands(r); const bool busy = r.swingTill > 0;
+        if (v.inside && blows(r, d, clearTo(r.ped, m))) { r.way.clear(); r.chasing = 0; return; }
+        if (busy) { r.swingTill = 0; vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); attack(r); r.chaseAt = now() + 300; }      // the stance again until the next one
+    }
     if ((r.is == C::Fights || r.is == C::Armed) && r.fightsFrom && !stopped(r)) {   // a fight needs time: only when nothing at all has come of it for a while, once more and without the game's own fear
         const bool gun = r.is == C::Armed && WEAPON::HAS_PED_GOT_WEAPON(r.ped, kPistol, 0, FALSE), drawn = WEAPON::IS_PED_ARMED(r.ped, 4), near_ = clearTo(r.ped, m) && d < (r.is == C::Armed ? 20.f : 2.1f); const int health = ENTITY::GET_ENTITY_HEALTH(m);
         if (health < r.playerHealth || PED::IS_PED_SHOOTING(r.ped) || !near_ || !r.idleFrom || r.chasing) r.idleFrom = now();
@@ -541,10 +584,10 @@ void resident(Visit& v, Resident& r, float seconds) {
         if (g_set.debug && now() > r.againAt) { r.againAt = now() + 1500; logf("  sense: %s, %.1f m, near %d, combat %d, melee %d, gun %d drawn %d, idle %.1f s, player health %d", r.is == C::Armed ? "armed" : "fights", d, near_, PED::IS_PED_IN_COMBAT(r.ped, m), PED::IS_PED_IN_MELEE_COMBAT(r.ped), gun, drawn, float(now() - r.idleFrom) / 1000.f, health); }
         if (gun && !drawn && now() > r.drawAt) { r.drawAt = now() + 2000; vh::invoke<void>(IN_HAND, r.ped, kPistol, TRUE, 0, FALSE, FALSE, 0); }
         if (now() - r.idleFrom > 6000) {
-            r.idleFrom = now(); r.brace = !r.brace; logf("resident does nothing: the fight again%s", r.brace ? ", without fear" : "");
-            vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, r.brace); PED::SET_PED_FLEE_ATTRIBUTES(r.ped, 0, FALSE);
+            r.idleFrom = now(); logf("resident does nothing: the fight again");
+            vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE);
             if (gun) vh::invoke<void>(IN_HAND, r.ped, kPistol, TRUE, 0, FALSE, FALSE, 0);
-            vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0); r.chaseAt = now() + 6000;
+            attack(r); r.chaseAt = now() + 6000;
         }
     }
     if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped) && !WEAPON::IS_PED_ARMED(r.ped, 4)) {   // left alone they take the stance two steps away and wait: up to the player, and then the game's own fight
@@ -552,9 +595,9 @@ void resident(Visit& v, Resident& r, float seconds) {
         const bool clear = std::abs(to.z - where(r.ped).z) < 1.f && clearTo(r.ped, m);
         const bool close = (d < 1.25f && clear) || (d < .8f && std::abs(to.z - where(r.ped).z) < 1.f);                                   // not through a wall
         if (r.chasing && (close || (!clear && r.way.empty()) || now() - r.chasing > (r.way.empty() ? 9000u : 25000u))) {
-            vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
+            attack(r);
             stay(r); r.chasing = r.roundUntil = 0; r.chaseAt = now() + (close ? 6000 : 1500);
-        } else if ((d > (r.chasing ? 1.7f : 2.1f) || !clear) && d < 25.f && now() > r.chaseAt) {
+        } else if ((d > (r.chasing ? 1.1f : v.inside ? kFist : 2.6f) || !clear) && d < 25.f && now() > r.chaseAt) {
             const bool started = !r.chasing;
             if (clear && now() >= r.roundUntil) {                               // straight at them, and again as they move
                 if (started || !r.way.empty() || d < r.nearest - .25f) r.nearest = d, r.nearerAt = now();
