@@ -26,6 +26,14 @@ If homes can be such places, much of what this mod does itself now can be the ga
 - Open them with the game's own ways if those work on them. Otherwise with a key you find in the home, or by making the owner open it.
 - What is in them stays within the same balance: more, but slow, and with more risk.
 
+## Then: dogs
+- The game's own dogs (Rottweiler, Doberman, Shepherd, Labrador, Chihuahua and more) in some homes, first of all where VI Interiors already has a dog bed or a bowl.
+- Each has a character, always the same: some attack, some only bark and wake the people, some run from you or do not mind you at all.
+- You notice it before you go in: listening at the door tells you there is a dog.
+
+## More alarms
+- More homes with one, and more kinds: the loud one there is now, a silent one that only warns the police, and the box on the wall outside that you see from the street.
+
 ## Later
 - More with people at gunpoint: ask where the valuables are, make them stay put, and people who remember your face.
 - Neighbours who notice something and call.

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 #include "homes.h"
+#include "squats.h"
 
 namespace rules {
 
@@ -49,6 +50,7 @@ inline const KindRules& of(Kind k) {
         /* Rich   */ {4, 7, 1700, .65f, .08f, 1.00f, {{CashEnvelope, 8}, {Bills, 10}, {FatClip, 11}, {FatEnvelope, 14}, {FatRoll, 9}, {Jewels, 42}, {Coke, 4}, {Pills, 2}}},
         /* Shady  */ {3, 6, 1300, .30f, .20f, .35f, {{CashClip, 8}, {Bills, 10}, {CashRoll, 10}, {FatRoll, 12}, {CashPile, 14}, {Pills, 8}, {Ecstasy, 6}, {Coke, 6}, {Weed, 10}, {Acid, 6}, {Lean, 6}, {Vape, 4}}},
         /* Remote */ {2, 4, 480, .00f, .28f, .00f, {{LooseCash, 20}, {CashClip, 18}, {CashEnvelope, 12}, {Bills, 9}, {Weed, 14}, {Shrooms, 8}, {Crystal, 5}, {Lean, 5}, {Steroids, 4}, {Vape, 3}, {Jewels, 2}}},
+        /* Squat  */ {2, 4, 650, .00f, .15f, .00f, {{Crystal, 20}, {Weed, 16}, {Pills, 14}, {Lean, 12}, {Acid, 6}, {LooseCash, 24}, {CashClip, 8}}},
     };
     return t[int(k)];
 }
@@ -59,7 +61,7 @@ inline std::vector<int> stock(Kind k, Dice& d) {
     std::vector<int> out;
     int worth = 0;
     for (int n = d.between(home.low, home.high); n > 0; --n) {
-        const KindRules& from = d.chance(kMixed) ? of(Kind(d.between(0, 3))) : home;
+        const KindRules& from = d.chance(kMixed) && k != Kind::Squat ? of(Kind(d.between(0, 3))) : home;
         int all = 0;
         for (const Odds& o : from.odds) all += o.weight;
         int item = LooseCash;
@@ -89,6 +91,7 @@ inline Rhythm rhythmOf(const Home& h) {
     r.leaves = d.between(7, 9); r.back = d.between(15, 18); r.freeDay = d.between(0, 6);        // two days a week they stay in
     r.outOn = d.between(0, 6); r.outFrom = d.between(18, 20); r.outTo = d.between(22, 23);      // one evening a week out
     r.tripEvery = d.between(12, 24); r.tripAt = d.between(0, r.tripEvery - 1); r.tripDays = d.chance(h.kind == Kind::Rich ? .6f : .2f) ? d.between(2, 3) : 0;
+    if (h.kind == Kind::Squat) r.work = false, r.outOn = -1, r.tripDays = 0;                    // no work to go to, and somebody always watches the place
     return r;
 }
 inline bool nobodyIn(const Rhythm& r, int day, int hour) {
@@ -103,6 +106,7 @@ enum class Character { Flees, Hides, GivesUp, Fights, Armed, Blusters };   // Bl
 enum class Mood { Timid, Runners, Watchful, Defenders, Hotheads, Mixed };
 struct Person { Character is; bool calls; float nerve; };                   // nerve, 0 to 1: how much it takes before they give in
 inline Mood moodOf(const Home& h) {
+    if (h.kind == Kind::Squat) return Mood::Hotheads;                       // and not in the list of homes
     static constexpr float kOf[4][6] = {                                    // plain, rich, shady, remote; out of 100
         {22, 18, 22, 16, 8, 14}, {20, 20, 28, 14, 4, 14}, {8, 14, 3, 22, 38, 15}, {12, 10, 12, 28, 24, 14}};
     // By the place in the list, which goes by area: steps of the golden ratio, so that homes next to each other differ.
@@ -118,6 +122,9 @@ inline Person personOf(const Home& h, int person) {
     const float often = mood == Mood::Watchful ? 1.f : mood == Mood::Defenders ? .40f : mood == Mood::Mixed ? .35f : mood == Mood::Runners ? .25f : 0.f;
     const bool someone = home.chance(often) && !alarm;                      // the alarm does the calling: then they only want to get away
     Person p{C::Hides, false, d.roll()};
+    if (h.kind == Kind::Squat) {                                            // junkies: they come at you, a gun hardly stops them, and nobody there calls the police
+        p.nerve = .6f + .4f * p.nerve; p.is = d.chance(of(h.kind).armed) ? C::Armed : d.chance(.65f) ? C::Fights : C::Blusters; return p;
+    }
     const float spread = home.roll() + float(person) * .3820f, a = spread - std::floor(spread); const bool armed = d.chance(std::min(.85f, of(h.kind).armed * 2.2f));
     const C fighter = armed ? C::Armed : a < .55f ? C::Fights : C::Blusters;
     switch (mood) {
@@ -160,6 +167,7 @@ inline float findsOut(Noise n, float metres, bool asleep, float roll) {
 
 // ---- An open home by day: a stranger may come in, but not stay. Seconds in which somebody there sees them.
 constexpr float kAsks = 1.5f, kStranger = 9.f;   // they say something about it; then it is a burglar
+inline float strangerFor(Kind k) { return k == Kind::Squat ? 3.5f : kStranger; }   // in a squat they have no patience
 
 // ---- The call and the alarm.
 constexpr float kDial = 20.f;                 // seconds with the phone before the police know; a threat or a blow stops it

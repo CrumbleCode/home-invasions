@@ -70,5 +70,16 @@ int main(int argc, char**) {
     printf("longest away %d hours; never away %d of %d homes, mostly away %d\n", longest, never, all, always);
     CHECK(always == 0 && longest <= 24 * 4);
     CHECK(share[2][0] / float(count[0]) < 8 && share[0][0] / float(count[0]) > 25 && share[0][0] / float(count[0]) < 55);
+    // The squats: always somebody in, everybody comes at you, nobody phones, no alarm; there are drugs, and less of worth than in a shady home.
+    for (const Home& h : kSquats) {
+        const Rhythm r = rhythmOf(h); for (int day = 0; day < 100; ++day) for (int hour = 0; hour < 24; ++hour) CHECK(!nobodyIn(r, day, hour));
+        CHECK(!facts(h).alarm && !facts(h).pickOnly); printf("%s:", h.name);
+        for (int p = 0; p < 3; ++p) { const Person w = personOf(h, p); CHECK(!w.calls && w.nerve >= kBrave && (w.is == Character::Fights || w.is == Character::Armed || w.is == Character::Blusters)); printf(" %s %.2f", w.is == Character::Fights ? "fights" : w.is == Character::Armed ? "armed" : "shouts", w.nerve); }
+        printf("\n");
+    }
+    CHECK(strangerFor(Kind::Squat) > kAsks && strangerFor(Kind::Plain) == kStranger);
+    int drugs = 0, things = 0; double worth = 0; for (int i = 0; i < 20000; ++i) { bool has = false; for (int t : stock(Kind::Squat, d)) has = has || (t >= Weed && t <= Coke) || t >= Acid, worth += kItem[t].worth, ++things; drugs += has; }
+    printf("squats: drugs in %.0f%%, mean $%.0f, things %.1f\n", drugs / 200., worth / 20000., things / 20000.);
+    CHECK(drugs > 20000 * 85 / 100 && worth / 20000. < mean[2]);
     printf(bad ? "%d FAILED\n" : "all good\n", bad); return bad != 0;
 }

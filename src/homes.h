@@ -1,6 +1,6 @@
 // Computed, not written by hand. The kind of every home of VI Interiors, by its name there.
 #pragma once
-enum class Kind { Plain, Rich, Shady, Remote };
+enum class Kind { Plain, Rich, Shady, Remote, Squat };
 struct Home { const char* name; Kind kind; int m2; };
 inline const Home kHomes[] = {
     {"int_home_ky_24_building_08", Kind::Plain, 42},

@@ -12,10 +12,11 @@ int main(int c, char** v) {
     for (const Home& h : kHomes) {
         std::ifstream f(std::filesystem::path(v[1]) / (std::string(h.name) + ".people.json"));
         if (!f) { ++none; continue; }
-        const ways::Net n = ways::read(std::string(std::istreambuf_iterator<char>(f), {})); ++homes;
+        const std::string text(std::istreambuf_iterator<char>(f), {}); const ways::Net n = ways::read(text); ++homes;
+        const std::string as = std::string(h.name) + (text.find("\"exits\"") != std::string::npos ? "/15" : "");   // as the mod chooses
         if (n.empty()) { printf("%s: cannot be read\n", h.name); ++none; continue; }
         std::vector<ways::At> doors;
-        for (const Door& d : kDoors) if (!strcmp(d.name, h.name)) doors.push_back({d.x, d.y, d.z + 1.f});
+        for (const Door& d : kDoors) if (as == d.name) doors.push_back({d.x, d.y, d.z + 1.f});
         int bad = 0, badTo = 0;
         for (size_t i = 0; i < n.at.size(); i += 7) {
             const ways::At me = n.at[(i * 31 + 5) % n.at.size()]; ++tries;

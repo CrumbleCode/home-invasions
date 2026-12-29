@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Knows the 173 homes that VI Interiors furnishes anew in 0.7.1-win.15: loot lies on the furniture that is there now, and residents run out by the doors that are there now. It still works with older versions of VI Interiors.
+- **Squats.** Three of those homes are squats now. Drugs and loose cash lie on the mattresses and crates. The people there have no patience with strangers, come at you, and never call the police. They have no work to go to, so there is always somebody in.
+- Loot no longer hangs in the air above bookshelves, washing machines and some tables: the mod feels how high the furniture really is.
+- Listening at a door no longer says that there is no sound when the people are only a little late to appear.
+- No more "needs VI Interiors, and did not find it" at the very first start, while VI Interiors is still preparing its buildings. It tells you itself when to restart the game.
+
 ## 0.3.0
 
 - **More to take, and more kinds of it.** Loose cash, bills, piles, thin and fat clips, rolls and envelopes, jewels, and more kinds of drugs. A home seldom has the same thing twice. An ordinary home has 2 to 4 things now, a rich one 4 to 7.

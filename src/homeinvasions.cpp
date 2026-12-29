@@ -19,10 +19,11 @@
 #include "vi_interiors.h"
 #include "places.h"
 #include "rules.h"
+#include "start.h"
 #include "ways.h"
 
 namespace {
-constexpr const char* kVersion = "0.3.0";
+constexpr const char* kVersion = "0.4.0";
 
 // ---- Calls that the SDK's list does not have, or names otherwise. Tried in game on 2026-12-26.
 constexpr uint64_t CAN_PED_SEE = 0x421D6E6469061F64ull, CAN_PED_HEAR = 0x5C4FE9FEF1561534ull;  // (who, whom)
@@ -152,6 +153,17 @@ ViInteriors g_vi{};
 using LockAsFn = int(WINAPI*)(int, int);
 LockAsFn g_yours = nullptr;                       // Api 5: the people of a home are left to this mod while it is 1
 LockAsFn g_lockAs = nullptr, g_away = nullptr;   // g_away: a later VI Interiors; the people of a home are not brought in while it is 1
+std::string peopleFile(const char* home) {  // who lives there and the net of places they walk over: the player's own copy
+    wchar_t dll[MAX_PATH] = L"", exe[MAX_PATH] = L""; GetModuleFileNameW(GetModuleHandleW(L"addon-packs.asi"), dll, MAX_PATH); GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    auto folder = [](std::wstring s) { return s.substr(0, s.find_last_of(L"\\/")); };
+    const std::wstring name(home, home + strlen(home));
+    for (const std::wstring& f : {folder(dll), folder(exe) + L"\\mods", folder(exe) + L"\\plugins", g_dir})
+        for (const std::wstring& file : {f + L"\\addon-packs\\people\\" + name + L".json", f + L"\\addon-packs\\recipes\\" + name + L".people.json"}) {
+            std::ifstream in(file.c_str(), std::ios::binary);
+            if (in) if (std::string text(std::istreambuf_iterator<char>(in), {}); !ways::read(text).empty()) return text;
+        }
+    return {};
+}
 bool findHomes() {
     if (!ViInteriorsFind(&g_vi) || g_vi.Count() <= 0) return false;
     g_lockAs = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorLockAs"));
@@ -159,7 +171,7 @@ bool findHomes() {
     if (g_vi.Api() >= 5) g_yours = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorPeopleYours"));
     std::map<std::string, const Home*> by;
     for (const Home& h : kHomes) by[h.name] = &h;
-    int picks = 0;
+    int picks = 0, later = 0;
     for (int i = 0; i < g_vi.Count(); ++i) {
         char name[64];
         if (g_vi.Name(i, name, sizeof name) < 0) continue;
@@ -167,7 +179,10 @@ bool findHomes() {
         if (h == by.end()) continue;
         Known k{i, h->second, nullptr, {}, rules::facts(*h->second), {}};
         if (!g_vi.Place(i, k.at)) continue;
-        for (const std::string& as : {std::string(name), std::string(name) + "/2"}) {   // a home that VI Interiors has turned round has two entries: the one whose door is nearest to its place inside
+        const std::string made = std::string(name) + "/15";                   // as VI Interiors furnished it anew in 0.7.1-win.15: from then on the file of its people has the ways out
+        for (const Places& p : kPlacesOf) if (made == p.name && peopleFile(name).find("\"exits\"") != std::string::npos) k.places = &p;
+        if (k.places) { ++later; for (const Door& o : kDoors) if (made == o.name) k.doors.push_back(&o); for (const Home& s : kSquats) if (!strcmp(s.name, name)) k.home = &s, k.facts = rules::facts(s); }
+        else for (const std::string& as : {std::string(name), std::string(name) + "/2"}) {   // a home that VI Interiors has turned round has two entries: the one whose door is nearest to its place inside
             float have = 999.f, d = 999.f;
             for (const Door* o : k.doors) have = std::min(have, std::hypot(o->x - k.at[0], o->y - k.at[1]));
             for (const Door& o : kDoors) if (as == o.name) d = std::min(d, std::hypot(o.x - k.at[0], o.y - k.at[1]));
@@ -181,7 +196,7 @@ bool findHomes() {
         if (k.facts.pickOnly && g_lockAs && g_vi.Api() >= 3) picks += g_lockAs(i, 2);
         g_homes.push_back(k);
     }
-    logf("VI Interiors api %d: %zu homes known, %d for the snap gun only%s", g_vi.Api(), g_homes.size(), picks, g_lockAs ? "" : " (this version has no such lock)");
+    logf("VI Interiors api %d: %zu homes known, %d of them as in win.15, %d for the snap gun only%s", g_vi.Api(), g_homes.size(), later, picks, g_lockAs ? "" : " (this version has no such lock)");
     return !g_homes.empty();
 }
 
@@ -201,7 +216,7 @@ struct Ours { int home = -1; void take(int vi) { if (g_yours && home < 0) home =
 struct Visit {
     Ours ours; Scan scan;
     const Known* k = nullptr; ways::Net net;
-    bool wasLocked = false, open = false, inside = false, out = false, trespass = false, stocked = false, scouted = false;
+    bool wasLocked = false, open = false, inside = false, out = false, trespass = false, stocked = false, scouted = false; uint64_t laidAt = 0, stockFrom = 0;
     std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; Object box; Entity doorThing; Vector3 boxSpot, boxFaces; bool boxSure = false, pressed = false; int boxTries = 0, button = 0, buttonFor = -1; Job job; int jobFor = -1; uint64_t boxAt = 0; float strange = 0; uint64_t strangeAt = 0; bool asked = false; bool cut = false, beeped = false, loud = false; uint64_t loudAt = 0, brokeAt = 0; Sound sound;
     int taken = 0, worth = 0; uint64_t atDoor = 0, began = now();
 };
@@ -218,12 +233,13 @@ int today() {  // days that count on, over the end of a month
     const year_month_day d{year{CLOCK::GET_CLOCK_YEAR()}, month{unsigned(CLOCK::GET_CLOCK_MONTH() + 1)}, day{unsigned(CLOCK::GET_CLOCK_DAY_OF_MONTH())}};
     return d.ok() ? std::max(0, int(sys_days{d}.time_since_epoch().count())) : 0;
 }
+bool isOut(const Known& k, int day, int hour) { return g_set.residents && g_set.nobodyHome && rules::nobodyIn(rules::rhythmOf(*k.home), day, hour); }
 void whoIsOut() {  // tells VI Interiors which people are out now; who is in already stays until the player is far
     static int last = -1;
     const int hour = CLOCK::GET_CLOCK_HOURS(), day = today(), at = day * 24 + hour;
     if (!g_away || at == last) return;
     last = at; int out = 0;
-    for (const Known& k : g_homes) { const bool a = g_set.residents && g_set.nobodyHome && rules::nobodyIn(rules::rhythmOf(*k.home), day, hour); g_away(k.vi, a); out += a; }
+    for (const Known& k : g_homes) { const bool a = isOut(k, day, hour); g_away(k.vi, a); out += a; }
     if (g_set.debug) logf("%d:00, nobody in at %d of %zu homes", hour, out, g_homes.size());
 }
 bool lay(Visit& v, int item, float x, float y, float z, float turned) {
@@ -231,17 +247,43 @@ bool lay(Visit& v, int item, float x, float y, float z, float turned) {
     if (!spawnObject(modelKey(rules::kItem[item].model), at, &o) || !exists(o)) { logf("  %s was not made", rules::kItem[item].name); return false; }
     ENTITY::SET_ENTITY_HEADING(o, turned); v.things.push_back({o, item}); return true;
 }
-bool felt(Place& p) {                                                       // how high the bed or sofa is there
-    Vector3 from = where(me()), to; from.x = p.x; from.y = p.y; from.z = p.z + .7f; to = from; to.z = p.z - .5f;
+bool felt(Place& p) {                                                       // how high the furniture is there: many a thing is lower than its highest edge (bookshelves, washing machines), or open
+    const bool soft = p.kind == 2; const float over = soft ? .25f : .12f, under = soft ? .3f : .28f;
+    Vector3 from = where(me()), to; from.x = p.x; from.y = p.y; from.z = p.z + (soft ? .7f : .3f); to = from; to.z = p.z - .5f;
     const int test = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, 1 | 16 | 256, me(), 7);
     alignas(16) int struck = 0; alignas(16) Vector3 at, n; alignas(16) Entity what{};
     vh::invoke<Hash>(0xAEF704E212175383ull, test, reinterpret_cast<uint64_t>(&struck), reinterpret_cast<uint64_t>(&at), reinterpret_cast<uint64_t>(&n), reinterpret_cast<uint64_t>(&what), FALSE);
     const Vector3 hit = at, up = n;
-    if (!struck || hit.z < p.z - .3f || hit.z > p.z + .25f || up.z < .8f) { logf("  no bed or sofa at %.2f %.2f %.2f (%d, %.2f)", p.x, p.y, p.z, struck, struck ? hit.z : 0.f); return false; }
+    if (!struck || hit.z < p.z - under || hit.z > p.z + over || up.z < .8f) { if (g_set.debug) logf("  nothing to lie on at %.2f %.2f %.2f (%d, %.2f)", p.x, p.y, p.z, struck, struck ? hit.z : 0.f); return false; }
     p.z = hit.z; return true;
 }
+void lies(const Visit& v) {                                                 // for the tests: is there something right under every thing?
+    int bad = 0, all = 0;
+    for (const Thing& t : v.things) {
+        if (t.taken || !exists(t.prop)) continue;
+        Vector3 at = where(t.prop), from = at, to = at; from.z += .06f; to.z -= 2.5f; ++all;
+        const int test = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, 1 | 16 | 256, t.prop, 7);
+        alignas(16) int struck = 0; alignas(16) Vector3 on, n; alignas(16) Entity what{};
+        vh::invoke<Hash>(0xAEF704E212175383ull, test, reinterpret_cast<uint64_t>(&struck), reinterpret_cast<uint64_t>(&on), reinterpret_cast<uint64_t>(&n), reinterpret_cast<uint64_t>(&what), FALSE);
+        const float gap = struck ? at.z - on.z : 9.f; bad += gap > .12f;
+        logf("  lies: %s at %.2f %.2f %.2f, %.2f m above what is under it", rules::kItem[t.item].name, at.x, at.y, at.z, gap);
+    }
+    for (int i = 0; i < v.k->places->count; ++i) {          // and every place of the home, for the lists
+        const Place& p = kPlaces[v.k->places->first + i]; Vector3 from = where(me()), to; from.x = p.x; from.y = p.y; from.z = p.z + .3f; to = from; to.z = p.z - 1.5f;
+        const int test = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, 1 | 16 | 256, me(), 7);
+        alignas(16) int struck = 0; alignas(16) Vector3 on, n; alignas(16) Entity what{};
+        vh::invoke<Hash>(0xAEF704E212175383ull, test, reinterpret_cast<uint64_t>(&struck), reinterpret_cast<uint64_t>(&on), reinterpret_cast<uint64_t>(&n), reinterpret_cast<uint64_t>(&what), FALSE);
+        const Vector3 up = n; logf("  place: %.3f %.3f %.3f %d %.3f %.2f", p.x, p.y, p.z, p.kind, struck ? p.z - on.z : 9.f, up.z);
+    }
+    logf("lies: %s, %d of %d hang in the air", v.k->home->name, bad, all);
+}
 void stock(Visit& v) {
-    v.stocked = true;
+    if (!v.stockFrom) v.stockFrom = now();
+    if (now() - v.stockFrom < 5000 && v.k->places->count) {                 // the furniture can come a moment after the door opens: nothing to feel yet
+        bool any = false; for (int i = 0; i < v.k->places->count && !any; ++i) { Place p = kPlaces[v.k->places->first + i]; any = felt(p); }
+        if (!any) return;
+    }
+    v.stocked = true; v.laidAt = now();
     if (g_book.empty(v.k->home->name)) return logf("%s: emptied before", v.k->home->name);
     // The same until the week is over, so that walking away and coming back does not roll again.
     const uint64_t week = uint64_t(g_book.minutes / std::max(60, g_set.emptyFor));
@@ -255,9 +297,11 @@ void stock(Visit& v) {
         for (int t = 0; t < 10 && kPlaces[free[pick]].kind != want; ++t) pick = size_t(d.between(0, int(free.size()) - 1));
         Place p = kPlaces[free[pick]];
         free.erase(free.begin() + ptrdiff_t(pick));
-        for (int t = 0; t < 6 && p.kind == 2 && !felt(p) && !free.empty(); ++t) {   // nothing under it: another place then
-            pick = size_t(d.between(0, int(free.size()) - 1)); p = kPlaces[free[pick]]; free.erase(free.begin() + ptrdiff_t(pick));
+        bool lies = felt(p);
+        while (!lies && !free.empty()) {                                    // nothing under it: another place then
+            pick = size_t(d.between(0, int(free.size()) - 1)); p = kPlaces[free[pick]]; free.erase(free.begin() + ptrdiff_t(pick)); lies = felt(p);
         }
+        if (!lies) break;
         if (lay(v, item, p.x, p.y, p.z + .05f, d.roll() * 6.28f)) logf("  %s at %.2f %.2f %.2f", rules::kItem[item].name, p.x, p.y, p.z);
     }
     logf("%s (%d): %zu things on %d places", v.k->home->name, int(v.k->home->kind), v.things.size(), v.k->places->count);
@@ -341,17 +385,7 @@ void straightTo(const Ped& p, const Vector3& to, float speed, int ms) {  // the 
     vh::invoke<void>(0xB0E190742894A84Bull, p, two(to.x, to.y), two(to.z, 0), two(speed, ms), two(0, 40000.f), two(.5f, 0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0), uint64_t(0));
 }
 ways::At spot(const Vector3& v) { return {v.x, v.y, v.z}; }
-ways::Net netOf(const Home& h) {  // from the player's own VI Interiors
-    wchar_t dll[MAX_PATH] = L"", exe[MAX_PATH] = L""; GetModuleFileNameW(GetModuleHandleW(L"addon-packs.asi"), dll, MAX_PATH); GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    auto folder = [](std::wstring s) { return s.substr(0, s.find_last_of(L"\\/")); };
-    const std::wstring name(h.name, h.name + strlen(h.name));
-    for (const std::wstring& f : {folder(dll), folder(exe) + L"\\mods", folder(exe) + L"\\plugins", g_dir})
-        for (const std::wstring& file : {f + L"\\addon-packs\\people\\" + name + L".json", f + L"\\addon-packs\\recipes\\" + name + L".people.json"}) {
-            std::ifstream in(file.c_str(), std::ios::binary);
-            if (in) if (ways::Net n = ways::read(std::string(std::istreambuf_iterator<char>(in), {})); !n.empty()) return n;
-        }
-    return {};
-}
+ways::Net netOf(const Home& h) { return ways::read(peopleFile(h.name)); }  // from the player's own VI Interiors
 void go(Resident& r, std::vector<ways::At> way) {
     r.way = std::move(way); r.step = 0; r.legAt = 0; r.again = false;
     if (!r.way.empty()) { PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, TRUE); TASK::CLEAR_PED_TASKS(r.ped, FALSE, FALSE); }   // else the game stops them to be startled
@@ -430,7 +464,7 @@ void resident(Visit& v, Resident& r, float seconds) {
                 v.asked = true; logf("resident sees a stranger at %.1f m", d); TASK::TASK_TURN_PED_TO_FACE_ENTITY(r.ped, m, 4000, 0, 0, 0); sayOne(r.ped, kFear, 2);
                 if (g_set.messages) say("They don't know you, and want you out of their home.");
             }
-            if (v.strange >= rules::kStranger || (WEAPON::IS_PED_ARMED(m, 4) && PLAYER::IS_PLAYER_FREE_AIMING(0)) || PED::IS_PED_SHOOTING(m)) { v.trespass = true; r.knows = 1.f; logf("trespassing in %s: a stranger who stays", v.k->home->name); }
+            if (v.strange >= rules::strangerFor(v.k->home->kind) || (WEAPON::IS_PED_ARMED(m, 4) && PLAYER::IS_PLAYER_FREE_AIMING(0)) || PED::IS_PED_SHOOTING(m)) { v.trespass = true; r.knows = 1.f; logf("trespassing in %s: a stranger who stays", v.k->home->name); }
             return;
         }
         if (PED::IS_PED_SHOOTING(m)) r.knows = std::max(r.knows, rules::wake(rules::Noise::Shot, d));
@@ -555,6 +589,7 @@ void scout(Visit& v) {  // standing still at the door
     if (toDoor(*v.k, where(me())) > 2.f || ENTITY::GET_ENTITY_SPEED(me()) > .3f) { v.atDoor = 0; return; }
     if (!v.atDoor) v.atDoor = now();
     if (now() - v.atDoor < 2500 || now() - v.began < 9000) return;          // the people need a moment to be there
+    if (v.people.empty() && now() - v.began < 25000 && !(g_away && isOut(*v.k, today(), CLOCK::GET_CLOCK_HOURS()))) return;   // somebody should be in: just after a save loads they can take a while
     v.scouted = true;
     const bool sleeping = std::all_of(v.people.begin(), v.people.end(), [](const Resident& r) { return asleep(r); });
     std::string t = v.people.empty() ? "No sound from inside." : sleeping ? "It is quiet. Somebody is home, asleep by the sound of it." : v.people.size() > 1 ? "More than one voice inside." : "Somebody is moving around inside.";
@@ -723,6 +758,7 @@ void tick(float seconds) {
     }
     if (v.wasLocked && !v.open && (v.inside || g_vi.Locked(v.k->vi) == 0)) broken(v);  // inside a locked home, whichever way: a burglar
     if (!v.stocked && (v.inside || v.open)) stock(v);
+    if (g_set.debug && v.laidAt && now() - v.laidAt > 1500) { v.laidAt = 0; lies(v); }
     if (v.inside && !v.trespass && (night() || v.taken)) { v.trespass = true; logf("trespassing in %s", v.k->home->name); }
     const bool settled = !g_resumed || now() - g_resumed > 8000;             // a save that loads takes everything away: nobody stole that
     for (Thing& t : v.things) if (settled && !t.taken && !exists(t.prop)) {
@@ -754,7 +790,11 @@ void tick(float seconds) {
 
 void script() {
     for (int tries = 0; !findHomes(); ++tries) {
-        if (tries == 20 && exists(me())) say("Home Invasions needs VI Interiors, and did not find it.");
+        if (tries == 20 && exists(me())) {
+            const auto lacks = start::lacks();
+            if (const char* text = start::tells(lacks)) say(text);
+            else logf("VI Interiors has no buildings yet: it makes them at its first start, and they are open after a restart of the game");
+        }
         scriptWait(3000);
     }
     if (g_vi.Api() < 3) say("Home Invasions: update VI Interiors to 0.7.1-win.11 or newer for the homes that only a snap gun opens.");

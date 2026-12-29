@@ -19,6 +19,7 @@ Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors,
 - **No stars until somebody calls,** and that does not happen in every home. You can hear them, and a call takes twenty seconds. Aim at the caller, or knock them down, and it stops.
 - **Alarms** in rich and shady homes: first the box beeps, then the siren goes, then the police know. The box hangs by the door: get to it in time and switch it off. It takes a few seconds with both hands.
 - **Some homes are open by day.** You can walk in, but the people there do not know you, and when you stay they treat you as a burglar.
+- **Squats** (with VI Interiors 0.7.1-win.15 or newer): drugs on the mattresses and crates, and people with no patience for strangers. They come at you, they never call the police, and there is always somebody in.
 - **Sometimes nobody is home.** Every home has its own rhythm, so it pays to watch one first (with VI Interiors 0.7.1-win.13 or newer).
 - **Stand still at a door** for a moment to notice what you can: who is in, an alarm box, a door that will not give.
 - A home you emptied stays empty for about a week in the game.
@@ -33,7 +34,7 @@ Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors,
 ## You need
 The easiest way is the button at the top: [aVIary](https://aviary.at), a mod manager for GTA VI, puts what is needed in place too.
 
-- VI Interiors 0.7.1-win.11 or newer; from 0.7.1-win.13 on there are also homes where nobody is in. Most homes are in its addition "147 More Homes"; the mod uses the ones you have
+- VI Interiors 0.7.1-win.11 or newer; from 0.7.1-win.13 on there are also homes where nobody is in, and from 0.7.1-win.15 on there are squats. Most homes are in its addition "147 More Homes"; the mod uses the ones you have
 - VISE
 
 ## Settings
