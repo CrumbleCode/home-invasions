@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- **Dogs.** In about one home in four there is a dog, always the same one, and each has a character. A guard dog barks, comes at you and bites. Others only bark, which wakes the people, or run from you, or walk along and do not mind you at all. By day, in an open home, a guard dog gives you a few seconds to leave. Listen at the door first: you hear if there is one.
+- **Safes** in some rich and shady homes, against a wall or on a cupboard. Forcing one takes 35 seconds, and they can hear it. Whoever lives there has the key or the code: hold them at gunpoint for a moment and they give it to you.
+- **Strongboxes** in all kinds of homes except squats. They open the way the game opens its own, with cash inside.
+- **More alarms**, and a new kind: the silent alarm. No beeping and no siren, only a light on the box by the door, and nobody tells you when the police have been warned.
+- New settings: `dogs` and `safes`.
+
 ## 0.4.0
 
 - Knows the 173 homes that VI Interiors furnishes anew in 0.7.1-win.15: loot lies on the furniture that is there now, and residents run out by the doors that are there now. It still works with older versions of VI Interiors.

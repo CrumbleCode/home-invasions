@@ -23,7 +23,7 @@
 #include "ways.h"
 
 namespace {
-constexpr const char* kVersion = "0.4.0";
+constexpr const char* kVersion = "0.5.0";
 
 // ---- Calls that the SDK's list does not have, or names otherwise. Tried in game on 2026-12-26.
 constexpr uint64_t CAN_PED_SEE = 0x421D6E6469061F64ull, CAN_PED_HEAR = 0x5C4FE9FEF1561534ull;  // (who, whom)
@@ -213,7 +213,7 @@ struct Thing { Object prop; int item; bool taken = false; };
 struct Job { Vector3 stand; float face = 0; Hash how = 0; uint64_t walk = 0, began = 0; bool on() const { return walk || began; } };   // something the player does with their hands, standing in one place
 struct Scan { const Door* door = nullptr; size_t at = 0; float best = 99.f; Vector3 on, facing; int hits = 0, looks = 0; uint64_t spent = 0; };   // the search for a wall, a little at a time
 struct Ours { int home = -1; void take(int vi) { if (g_yours && home < 0) home = vi, g_yours(vi, 1); } ~Ours() { if (home >= 0) g_yours(home, 0); } };   // given back whichever way the visit ends
-struct Pet { const rules::Dog* dog = nullptr; Resident r; bool made = false, awake = false, dead = false, scared = false, near_ = false; float knows = 0; int barks = 0; float nearest = 99.f; uint64_t nearerAt = 0, roundTill = 0, leapAt = 0; uint64_t tryAt = 0, since = 0, barkAt = 0, biteAt = 0, biteTill = 0, pathAt = 0; };   // the dog of the home; r: it walks as the people do
+struct Pet { const rules::Dog* dog = nullptr; Resident r; bool made = false, awake = false, dead = false, scared = false; float knows = 0; int barks = 0; float nearest = 99.f; uint64_t nearerAt = 0, roundTill = 0, leapAt = 0; uint64_t tryAt = 0, since = 0, barkAt = 0, biteAt = 0, biteTill = 0, pathAt = 0; };   // the dog of the home; r: it walks as the people do
 struct Strong { rules::Chest is = rules::Chest::None; Object prop; Vector3 at, stand; float face = 0, top = 0; bool low = false; size_t scan = 0; int looks = 0; uint64_t spent = 0; bool placed = false, key = false, open = false, code = false; int tries = 0; bool shown = false; uint64_t tryAt = 0, noiseAt = 0, at_ = 0; };   // the safe or strongbox of the home
 struct Visit {
     Ours ours; Scan scan;
@@ -895,6 +895,7 @@ void chest(Visit& v) {
     if (d < 1.3f) offer(v, kChest, on, c.key ? "OPEN SAFE" : "FORCE SAFE"), c.shown = c.key;
     if (d > 1.8f && v.buttonFor == kChest) takeButton(v);
     if (v.pressed && v.buttonFor == kChest) {
+        if (!v.trespass) { v.trespass = true; logf("trespassing in %s: at the safe", v.k->home->name); }   // in an open home by day: no visitor does this
         logf("the safe: started, key %d", c.key); Vector3 stand = c.stand; stand.z = where(me()).z; handsOn(v, kChest, stand, std::atan2(-(c.at.x - stand.x), c.at.y - stand.y), c.low ? kKneel : kKeys);
         if (g_set.messages) say(c.key ? "You open the safe." : "Forcing a safe takes long, and they can hear it. Whoever lives here has the key.");
     }
