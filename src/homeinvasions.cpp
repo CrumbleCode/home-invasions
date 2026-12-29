@@ -329,8 +329,16 @@ void phone(Resident& r) {  // the game's own reactions wait: they would take the
     r.phoneAt = now();
 }
 void hangUp(Resident& r) { r.onPhone = false; r.dropped = 0; if (exists(r.ped)) PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, FALSE); }
+bool clearTo(const Ped& a, const Ped& b) {                                 // nothing between their heads. The game's own answer says "blocked" more often than not from a metre away
+    if (ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(a, b, FALSE, FALSE)) return true;
+    Vector3 from = where(a), to = where(b); from.z += .6f; to.z += .55f;
+    const int test = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, 1 | 16 | 256, a, 7);
+    alignas(16) int struck = 0; alignas(16) Vector3 at, n; alignas(16) Entity what{};
+    vh::invoke<Hash>(0xAEF704E212175383ull, test, reinterpret_cast<uint64_t>(&struck), reinterpret_cast<uint64_t>(&at), reinterpret_cast<uint64_t>(&n), reinterpret_cast<uint64_t>(&what), FALSE);
+    return struck == 0;
+}
 bool aimedPast(const Ped& p) {  // the gun points right beside them, from close by: that is a threat as well
-    if (!PLAYER::IS_PLAYER_FREE_AIMING(0) || !ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(p, me(), FALSE, FALSE)) return false;
+    if (!PLAYER::IS_PLAYER_FREE_AIMING(0) || !clearTo(p, me())) return false;
     const Vector3 a = where(me()), b = where(p); const float h = ENTITY::GET_ENTITY_HEADING(me()), x = b.x - a.x, y = b.y - a.y;
     const float ahead = -std::sin(h) * x + std::cos(h) * y, aside = std::cos(h) * x + std::sin(h) * y;
     return ahead > .3f && ahead < 6.f && std::fabs(aside) < .9f && std::fabs(b.z - a.z) < 1.2f;
@@ -361,7 +369,7 @@ void act(Resident& r) {
     if (r.is == C::Fights || r.is == C::Armed || r.is == C::Blusters) sayOne(r.ped, kAnger); else if (r.is != C::Hides) sayOne(r.ped, kFear, int(r.nerve * 4));   // who hides keeps quiet
     if (!r.calls) return;
     rules::Dice dice{now() ^ uint64_t(r.nerve * 1e6f)};
-    r.onTheSpot = apart(where(r.ped), where(me())) > 4.f && !ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, me(), FALSE, FALSE) && dice.chance(rules::kOnTheSpot);
+    r.onTheSpot = apart(where(r.ped), where(me())) > 4.f && !clearTo(r.ped, me()) && dice.chance(rules::kOnTheSpot);
     r.startCall = std::max<uint64_t>(r.startCall, now() + (r.onTheSpot ? 2000 : r.is == C::Flees ? 6000 : 2500));
 }
 void arm(Resident& r) {                                                    // the gun is there some frames later: see draw()
@@ -475,7 +483,7 @@ void resident(Visit& v, Resident& r, float seconds) {
         rules::Senses s;
         s.asleep = asleep(r);
         s.close = d < 4.f;
-        const bool sight = vh::invoke<bool>(CAN_PED_SEE, r.ped, m), clear = ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
+        const bool sight = vh::invoke<bool>(CAN_PED_SEE, r.ped, m), clear = clearTo(r.ped, m);
         const Vector3 a = where(r.ped), b = where(m);
         const float facing = std::cos(std::atan2(-(b.x - a.x), b.y - a.y) - ENTITY::GET_ENTITY_HEADING(r.ped));   // 1: right before them
         s.sees = clear && (sight || (d < 6.f && facing > .35f));
@@ -509,12 +517,13 @@ void resident(Visit& v, Resident& r, float seconds) {
             if (r.is == C::Armed) { arm(r); PED::SET_PED_ACCURACY(r.ped, 25); }
             for (int f : {7, 43, 46}) PED::SET_PED_COMBAT_ATTRIBUTES(r.ped, f, TRUE);   // fights on, and does not run from it
             PED::SET_PED_FLEE_ATTRIBUTES(r.ped, 0, FALSE);
+            if (r.is == C::Fights) PED::SET_PED_COMBAT_ABILITY(r.ped, 2), PED::SET_PED_COMBAT_MOVEMENT(r.ped, 2);   // comes closer, and does not wait
             vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
             r.fightsFrom = now(); r.chaseAt = now() + 1500;
         }
     }
     if (r.is == C::Blusters && r.patience && !stopped(r)) {                 // up to a few steps away, and shouting; who stays gets what was promised
-        const bool clear = ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
+        const bool clear = clearTo(r.ped, m);
         if (clear && d < 9.f && now() >= r.shoutAt) { TASK::TASK_TURN_PED_TO_FACE_ENTITY(r.ped, m, 2500, 0, 0, 0); sayOne(r.ped, kAnger); r.shoutAt = now() + 3500; }
         if (!r.way.empty()) { if (clear && d < 3.5f) stay(r), TASK::CLEAR_PED_TASKS(r.ped, FALSE, FALSE); else walks(r, 1.6f); }
         else if ((!clear || d > 5.f) && d < 25.f && v.inside && !v.net.empty() && now() > r.chaseAt) { r.chaseAt = now() + 3000; go(r, ways::to(v.net, spot(where(r.ped)), spot(where(m)))); }
@@ -525,13 +534,14 @@ void resident(Visit& v, Resident& r, float seconds) {
         if ((r.gunpoint += seconds) > .7f) { sayOne(r.ped, kFear); stay(r); turnTo(r, C::GivesUp, "a gun in the fight"); return; }
     }
     if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped) && !WEAPON::IS_PED_ARMED(r.ped, 4)) {   // left alone they take the stance two steps away and wait: up to the player, and then the game's own fight
+        if (g_set.debug && now() - r.logged > 1500) { r.logged = now(); logf("  sense: fights, %.1f m, clear %d, combat %d, melee %d, hits out %d, player health %d", d, clearTo(r.ped, m), PED::IS_PED_IN_COMBAT(r.ped, m), PED::IS_PED_IN_MELEE_COMBAT(r.ped), PED::IS_PED_RUNNING_MELEE_TASK(r.ped), ENTITY::GET_ENTITY_HEALTH(m)); }
         const Vector3 to = where(m);
-        const bool clear = std::abs(to.z - where(r.ped).z) < 1.f && ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
+        const bool clear = std::abs(to.z - where(r.ped).z) < 1.f && clearTo(r.ped, m);
         const bool close = (d < 1.25f && clear) || (d < .8f && std::abs(to.z - where(r.ped).z) < 1.f);                                   // not through a wall
         if (r.chasing && (close || (!clear && r.way.empty()) || now() - r.chasing > (r.way.empty() ? 9000u : 25000u))) {
             vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
-            stay(r); r.chasing = r.roundUntil = 0; r.chaseAt = now() + (close ? 3500 : 1500);
-        } else if ((d > 1.7f || !clear) && d < 25.f && now() > r.chaseAt) {
+            stay(r); r.chasing = r.roundUntil = 0; r.chaseAt = now() + (close ? 6000 : 1500);
+        } else if ((d > (PED::IS_PED_IN_MELEE_COMBAT(r.ped) ? 2.6f : 1.7f) || !clear) && d < 25.f && now() > r.chaseAt) {
             const bool started = !r.chasing;
             if (clear && now() >= r.roundUntil) {                               // straight at them, and again as they move
                 if (started || !r.way.empty() || d < r.nearest - .25f) r.nearest = d, r.nearerAt = now();
@@ -560,7 +570,7 @@ void resident(Visit& v, Resident& r, float seconds) {
         }
         if (!r.way.empty() && !r.onPhone && now() < r.startCall + 6000) return;  // first away, then the phone
     }
-    if (r.settled && !r.seen && !r.onPhone && (r.is == C::Hides || r.is == C::Flees) && d < 2.6f && ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE)) {   // found, in their corner
+    if (r.settled && !r.seen && !r.onPhone && (r.is == C::Hides || r.is == C::Flees) && d < 2.6f && clearTo(r.ped, m)) {   // found, in their corner
         r.seen = true; const rules::Found f = rules::found(r.nerve);
         if (f == rules::Found::Stays) sayOne(r.ped, kFear, 1);
         else turnTo(r, f == rules::Found::Bolts ? C::Flees : C::Fights, "found in hiding");
@@ -581,7 +591,7 @@ void resident(Visit& v, Resident& r, float seconds) {
         phone(r);
         logf("resident calls, %.0f m away", d);
         if (g_set.messages && d < 40.f) {
-            const float up = where(r.ped).z - where(m).z; const bool seen = ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE);
+            const float up = where(r.ped).z - where(m).z; const bool seen = clearTo(r.ped, m);
             say(up > 2.f ? "Somebody upstairs is calling the police. Stop them." : up < -2.f ? "Somebody downstairs is calling the police. Stop them." : seen ? "They are calling the police. Stop them." : "Somebody in another room is calling the police. Stop them.");
         }
         r.speaks = now() + 1200;
@@ -594,7 +604,7 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (now() >= r.speaks) {                                                // heard from where they are
         const bool said = sayOne(r.ped, kFear, int(r.dialled / 3.5f) % 2);
         r.speaks = now() + (said ? 3500 : 1500);
-        if (g_set.debug) logf("  sense: on the phone %.1f s, holds it %d, %.1f m, seen %d, aimed at %d, says %d", r.dialled, holds, d, ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(r.ped, m, FALSE, FALSE), PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped), said);
+        if (g_set.debug) logf("  sense: on the phone %.1f s, holds it %d, %.1f m, seen %d, aimed at %d, says %d", r.dialled, holds, d, clearTo(r.ped, m), PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped), said);
     }
     if (holds) r.dialled += seconds;
     if (r.dialled >= rules::kDial) { r.told = true; hangUp(r); vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); if (r.leaving) TASK::TASK_FLEE_PED(r.ped, me(), 0, -1); else getAway(v, r, r.is == C::Flees); police(v, 1, "a resident called"); }
@@ -650,7 +660,7 @@ void dog(Visit& v, float seconds) {
     if (!exists(p.r.ped)) { if (!p.made) bringDog(v); return; }
     if (ENTITY::IS_ENTITY_DEAD(p.r.ped)) { p.dead = true; logf("the dog is dead"); return; }
     const Vector3 a = where(p.r.ped), b = where(m); const float d = apart(a, b);
-    const bool clear = ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(p.r.ped, m, FALSE, FALSE) || ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(m, p.r.ped, FALSE, FALSE);   // close by it looks at legs only: either way counts
+    const bool clear = clearTo(p.r.ped, m) || ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(m, p.r.ped, FALSE, FALSE);   // close by it looks at legs only: either way counts
     if (!p.awake) {
         if (!v.inside && !v.trespass) return;
         float up = clear && d < 9.f ? (d < 3.5f ? 2.f : .7f) : 0.f;
