@@ -97,7 +97,7 @@ inline std::vector<int> inSafe(Kind k, Dice& d) {
     for (int i = 0; i < 3; ++i) t.push_back(k == Kind::Shady && d.chance(.25f) ? int(Coke) : safe[d.between(0, 5)]);
     return t;
 }
-inline float opens(bool key) { return key ? 3.f : 35.f; }                   // seconds; a safe without its key is slow, and it can be heard
+inline float opens(bool key) { return key ? 1.5f : 10.f; }                   // seconds; a safe without its key is slow, and it can be heard
 inline int keyNext(int at, int right, int down) {                           // on a keypad: 1 2 3, 4 5 6, 7 8 9 and the 0 under the 8
     if (at == 0) return down < 0 ? 8 : 0;
     const int x = (at - 1) % 3, y = (at - 1) / 3, x2 = x + right, y2 = y + down;
@@ -227,7 +227,7 @@ struct Alarm {
     bool there = false, on = false, called = false, silent = false;       // silent: no noise, only the call
     float t = 0;
     static constexpr float kSilent = 12.f, kCalls = 40.f;   // the box beeps; then it is loud; then the police know
-    static constexpr float kCut = 5.f, kCutLoud = 8.f;      // seconds at the box to switch it off
+    static constexpr float kCut = 2.f, kCutLoud = 3.5f;      // seconds at the box to switch it off
     bool loud() const { return on && !silent && t >= kSilent; }
     float cut() const { return loud() ? kCutLoud : kCut; }
     void opened() { if (there) on = true; }

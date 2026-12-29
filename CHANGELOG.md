@@ -3,12 +3,13 @@
 ## 0.5.0
 
 - **Dogs.** In about one home in four there is a dog, always the same one, and each has a character. A guard dog barks, comes at you and bites. Others only bark, which wakes the people, or run from you, or walk along and do not mind you at all. By day, in an open home, a guard dog gives you a few seconds to leave. Listen at the door first: you hear if there is one.
-- **Safes** in some rich and shady homes, on a chest of drawers in a bedroom or study, or on a cupboard. Forcing one takes 35 seconds, and they can hear it. Whoever lives there has the key or the code: hold them at gunpoint for a moment and they give it to you. With the code you go to the keypad and type it in yourself, digit by digit, on the display of the safe. The door swings open and what is in it lies inside.
+- **Safes** in some rich and shady homes, on a chest of drawers in a bedroom or study, or on a cupboard. Forcing one takes ten seconds, and they can hear it. Whoever lives there has the key or the code: hold them at gunpoint for a moment and they give it to you. With the code you go to the keypad and type it in yourself, digit by digit, on the display of the safe. The door swings open and what is in it lies inside.
 - **Strongboxes** in all kinds of homes except squats. They open the way the game opens its own, with cash inside.
 - **More alarms**, and a new kind: the silent alarm. No beeping and no siren, only a light on the box by the door, and nobody tells you when the police have been warned.
 - **Break the door open and everybody awake reacts at once,** in under a second. Who sleeps needs a few seconds. Before, it took them up to sixteen. The quiet way in, with the snap gun, still wakes nobody.
 - **Who is knocked out stays out,** and does not get up to call the police. Who was held at gunpoint does not try the phone again either, unless they are brave.
 - **Who fights, fights.** They came up to you and then often just stood there, as if there was a wall between you. For the same reason people sometimes did not see you from close by.
+- **Switching off an alarm is quicker:** 2 seconds at the box instead of 5, 3.5 with the siren on. Walk away and you let go at once, there and at a safe.
 - New settings: `dogs` and `safes`.
 
 ## 0.4.0

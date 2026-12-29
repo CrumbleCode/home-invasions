@@ -33,6 +33,7 @@ constexpr uint64_t DELETE_ENTITY = 0x42E65B68B32C7387ull;                       
 constexpr uint64_t CLEAR_AT_ONCE = 0x834CDF67555CB075ull;                                     // (ped, 1, 1): without it nobody leaves what VI Interiors has them do
 constexpr uint64_t TASK_COMBAT_PED = 0xF8453B7B0E991B7Bull;
 constexpr Hash kKeys = 0x873C02E9u;                                                           // the scenario "prop atm withdrawal male average": somebody who presses keys on a wall
+constexpr Hash kPanel = 0xDBD1D6A9u;                                                          // "prop parkingmeterdigital male average": one hand on a small panel at chest height
 constexpr Hash kPhone = 0xA98783F1u;                                                          // the scenario "stand cellphone male average"
 constexpr Hash kAsleep = 0xCFA764BCu;                                                         // lying in bed: what VI Interiors has people do at night
 constexpr uint64_t VISE_GIVE = 0x5649534547495631ull, IN_HAND = 0xAB6883F352096D4Dull;          // VISE's own way to give a weapon (ViceHook's is refused on 1.0.2.1), and to draw it
@@ -86,11 +87,11 @@ struct Sound {
     ~Sound() { stop(); }
 };
 
-struct Settings { bool messages = true, alarms = true, police = true, residents = true, nobodyHome = true, dogs = true, safes = true; int emptyFor = 336; bool debug = false; int everybody = -1, calling = -1; float volume = .5f; int chest = -1; } g_set;  // minutes of play: a week in the game
+struct Settings { bool messages = true, alarms = true, police = true, residents = true, nobodyHome = true, dogs = true, safes = true; int emptyFor = 336; bool debug = false; int everybody = -1, calling = -1; float volume = .5f; int chest = -1; unsigned hands = 0; } g_set;  // minutes of play: a week in the game
 void loadSettings() {
     const std::wstring f = g_dir + L"\\HomeInvasions.ini";
     auto on = [&](const wchar_t* k, int d) { return int(GetPrivateProfileIntW(L"HomeInvasions", k, d, f.c_str())); };
-    g_set = {on(L"messages", 1) != 0, on(L"alarms", 1) != 0, on(L"police", 1) != 0, on(L"residents", 1) != 0, on(L"nobody_home", 1) != 0, on(L"dogs", 1) != 0, on(L"safes", 1) != 0, std::max(0, on(L"empty_for_minutes", 336)), on(L"debug", 0) != 0, on(L"everybody", -1), on(L"everybody_calls", -1), float(std::clamp(on(L"alarm_volume", 50), 0, 100)) / 100.f, on(L"chest", -1)};
+    g_set = {on(L"messages", 1) != 0, on(L"alarms", 1) != 0, on(L"police", 1) != 0, on(L"residents", 1) != 0, on(L"nobody_home", 1) != 0, on(L"dogs", 1) != 0, on(L"safes", 1) != 0, std::max(0, on(L"empty_for_minutes", 336)), on(L"debug", 0) != 0, on(L"everybody", -1), on(L"everybody_calls", -1), float(std::clamp(on(L"alarm_volume", 50), 0, 100)) / 100.f, on(L"chest", -1), unsigned(on(L"hands", 0))};
 }
 
 // ---- The game
@@ -205,13 +206,13 @@ bool findHomes() {
 struct Resident {
     bool calls = false, dead = false, settled = false, shaken = false, seen = false; float nerve = 0, gunpoint = 0; uint64_t patience = 0, shoutAt = 0;
     Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false, onTheSpot = false;
-    float dialled = 0; bool out = false; uint64_t againAt = 0, downAt = 0, downLog = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
+    float dialled = 0; bool out = false; bool brace = false; int playerHealth = 0; uint64_t idleFrom = 0, drawAt = 0, againAt = 0, downAt = 0, downLog = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
     float held = 0; uint64_t logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
     uint64_t fightsFrom = 0, chaseAt = 0, chasing = 0, nearerAt = 0, roundUntil = 0; float nearest = 0; ways::At goal;   // with bare hands: when to come after the player again, since when, and when to go round what is in the way
     std::vector<ways::At> way; size_t step = 0; uint64_t legAt = 0, closerAt = 0; float closest = 0; bool leaving = false, again = false;   // the way they go, and if it is out of the home
 };
 struct Thing { Object prop; int item; bool taken = false; };
-struct Job { Vector3 stand; float face = 0; Hash how = 0; uint64_t walk = 0, began = 0; bool on() const { return walk || began; } };   // something the player does with their hands, standing in one place
+struct Job { Vector3 stand; float face = 0; Hash how = 0; uint64_t walk = 0, began = 0; bool still = false; bool on() const { return walk || began; } };   // something the player does with their hands, standing in one place
 struct Scan { const Door* door = nullptr; size_t at = 0; float best = 99.f; Vector3 on, facing; int hits = 0, looks = 0; uint64_t spent = 0; };   // the search for a wall, a little at a time
 struct Ours { int home = -1; void take(int vi) { if (g_yours && home < 0) home = vi, g_yours(vi, 1); } ~Ours() { if (home >= 0) g_yours(home, 0); } };   // given back whichever way the visit ends
 struct Pet { const rules::Dog* dog = nullptr; Resident r; bool made = false, awake = false, dead = false, scared = false; float knows = 0; int barks = 0; float nearest = 99.f; uint64_t nearerAt = 0, roundTill = 0, leapAt = 0; uint64_t tryAt = 0, since = 0, barkAt = 0, biteAt = 0, biteTill = 0, pathAt = 0; };   // the dog of the home; r: it walks as the people do
@@ -533,16 +534,17 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (r.is == C::Fights && r.nerve < rules::kBrave && r.fightsFrom && PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped)) {   // in the fight, and then a gun
         if ((r.gunpoint += seconds) > .7f) { sayOne(r.ped, kFear); stay(r); turnTo(r, C::GivesUp, "a gun in the fight"); return; }
     }
-    if ((r.is == C::Fights || r.is == C::Armed) && r.fightsFrom && !stopped(r) && !r.chasing && r.way.empty() && now() - r.fightsFrom > 1200 && now() > r.againAt) {   // the game's own fear can take the fight out of their hands: then once more, and without it
-        r.againAt = now() + 1500;
-        const bool fighting = PED::IS_PED_IN_COMBAT(r.ped, m), gun = r.is == C::Armed && WEAPON::HAS_PED_GOT_WEAPON(r.ped, kPistol, 0, FALSE), drawn = WEAPON::IS_PED_ARMED(r.ped, 4);
-        if (g_set.debug) logf("  sense: %s, %.1f m, clear %d, combat %d, melee %d, gun %d drawn %d, shoots %d, player health %d", r.is == C::Armed ? "armed" : "fights", d, clearTo(r.ped, m), fighting, PED::IS_PED_IN_MELEE_COMBAT(r.ped), gun, drawn, PED::IS_PED_SHOOTING(r.ped), ENTITY::GET_ENTITY_HEALTH(m));
-        PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, TRUE);
-        if (gun && !drawn) vh::invoke<void>(IN_HAND, r.ped, kPistol, TRUE, 0, FALSE, FALSE, 0);
-        if (!fighting) {
-            logf("resident had stopped fighting: again"); vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); PED::SET_PED_FLEE_ATTRIBUTES(r.ped, 0, FALSE);
+    if ((r.is == C::Fights || r.is == C::Armed) && r.fightsFrom && !stopped(r)) {   // a fight needs time: only when nothing at all has come of it for a while, once more and without the game's own fear
+        const bool gun = r.is == C::Armed && WEAPON::HAS_PED_GOT_WEAPON(r.ped, kPistol, 0, FALSE), drawn = WEAPON::IS_PED_ARMED(r.ped, 4), near_ = clearTo(r.ped, m) && d < (r.is == C::Armed ? 20.f : 2.1f); const int health = ENTITY::GET_ENTITY_HEALTH(m);
+        if (health < r.playerHealth || PED::IS_PED_SHOOTING(r.ped) || !near_ || !r.idleFrom || r.chasing) r.idleFrom = now();
+        r.playerHealth = health;
+        if (g_set.debug && now() > r.againAt) { r.againAt = now() + 1500; logf("  sense: %s, %.1f m, near %d, combat %d, melee %d, gun %d drawn %d, idle %.1f s, player health %d", r.is == C::Armed ? "armed" : "fights", d, near_, PED::IS_PED_IN_COMBAT(r.ped, m), PED::IS_PED_IN_MELEE_COMBAT(r.ped), gun, drawn, float(now() - r.idleFrom) / 1000.f, health); }
+        if (gun && !drawn && now() > r.drawAt) { r.drawAt = now() + 2000; vh::invoke<void>(IN_HAND, r.ped, kPistol, TRUE, 0, FALSE, FALSE, 0); }
+        if (now() - r.idleFrom > 6000) {
+            r.idleFrom = now(); r.brace = !r.brace; logf("resident does nothing: the fight again%s", r.brace ? ", without fear" : "");
+            vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, r.brace); PED::SET_PED_FLEE_ATTRIBUTES(r.ped, 0, FALSE);
             if (gun) vh::invoke<void>(IN_HAND, r.ped, kPistol, TRUE, 0, FALSE, FALSE, 0);
-            vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0); PED::SET_PED_KEEP_TASK(r.ped, TRUE);
+            vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0); r.chaseAt = now() + 6000;
         }
     }
     if (r.is == C::Fights && r.fightsFrom && !stopped(r) && !ENTITY::IS_ENTITY_DEAD(r.ped) && !WEAPON::IS_PED_ARMED(r.ped, 4)) {   // left alone they take the stance two steps away and wait: up to the player, and then the game's own fight
@@ -552,7 +554,7 @@ void resident(Visit& v, Resident& r, float seconds) {
         if (r.chasing && (close || (!clear && r.way.empty()) || now() - r.chasing > (r.way.empty() ? 9000u : 25000u))) {
             vh::invoke<void>(TASK_COMBAT_PED, r.ped, m, 0u, 0, 0, 0);
             stay(r); r.chasing = r.roundUntil = 0; r.chaseAt = now() + (close ? 6000 : 1500);
-        } else if ((d > (PED::IS_PED_IN_MELEE_COMBAT(r.ped) ? 2.6f : 1.7f) || !clear) && d < 25.f && now() > r.chaseAt) {
+        } else if ((d > (r.chasing ? 1.7f : 2.1f) || !clear) && d < 25.f && now() > r.chaseAt) {
             const bool started = !r.chasing;
             if (clear && now() >= r.roundUntil) {                               // straight at them, and again as they move
                 if (started || !r.way.empty() || d < r.nearest - .25f) r.nearest = d, r.nearerAt = now();
@@ -751,13 +753,16 @@ void offer(Visit& v, int whose, const Vector3& at, const char* words) {     // t
     if (whose == kBox) logf("the box: button %d", v.button);
 }
 bool wantsAway() { return std::fabs(PAD::GET_CONTROL_NORMAL(0, 0x4D8FB4C1u)) > .4f || std::fabs(PAD::GET_CONTROL_NORMAL(0, 0xFDA83190u)) > .4f; }   // INPUT_MOVE_LR, INPUT_MOVE_UD
-void handsOff(Visit& v) { if (v.job.on()) TASK::CLEAR_PED_TASKS(me(), TRUE, FALSE); v.job = Job{}; v.jobFor = -1; }
+void handsOff(Visit& v) { if (v.job.on()) vh::invoke<void>(CLEAR_AT_ONCE, me(), TRUE, TRUE); v.job = Job{}; v.jobFor = -1; }
 void handsOn(Visit& v, int whose, const Vector3& stand, float face, Hash how) {
     takeButton(v); v.job = Job{}; v.job.stand = stand; v.job.face = face; v.job.how = how; v.job.walk = now(); v.jobFor = whose;
     straightTo(me(), stand, 1.f, 1500);
 }
 float atWork(Visit& v) {                                                    // how long they are at it, in seconds; below 0: they let go
     Job& j = v.job; const Vector3 m = where(me()); const float off = std::hypot(m.x - j.stand.x, m.y - j.stand.y);
+    // Away is away: the first push on the stick, or a gun, and they are free. Whoever still pushes from walking up to it has to let go of the stick first, or push on.
+    const bool pushes = wantsAway(); if (!pushes) j.still = true;
+    if ((pushes && (j.still || now() - (j.walk ? j.walk : j.began) > 900)) || PLAYER::IS_PLAYER_FREE_AIMING(0)) { logf("the hands: away"); handsOff(v); return -1; }
     if (j.walk) {                                                           // a step or two, and then the hands
         if (off > .22f && now() - j.walk < 1400) return 0;
         if (off > .9f) { logf("the hands: could not get there, %.1f m", off); handsOff(v); return -1; }
@@ -766,7 +771,7 @@ float atWork(Visit& v) {                                                    // h
         return 0;
     }
     const bool works = PED::IS_PED_USING_SCENARIO_HASH(me(), j.how); const uint64_t t = now() - j.began;
-    if (off > 1.2f || PED::IS_PED_RAGDOLL(me()) || (t > 700 && (wantsAway() || !works))) { logf("the hands: let go after %.1f s, %.1f m off, at work %d", float(t) / 1000.f, off, works); handsOff(v); return -1; }
+    if (off > 1.2f || PED::IS_PED_RAGDOLL(me()) || (t > 700 && !works)) { logf("the hands: let go after %.1f s, %.1f m off, at work %d", float(t) / 1000.f, off, works); handsOff(v); return -1; }
     return float(t) / 1000.f;
 }
 void hangBox(Visit& v) {
@@ -835,7 +840,7 @@ void cutAlarm(Visit& v) {  // a button of the game at the box; then it takes a w
     if (d > 2.6f && v.buttonFor == kBox) takeButton(v);
     if (v.pressed && v.buttonFor == kBox) {
         Vector3 stand = v.boxSpot; stand.x += v.boxFaces.x * kReach; stand.y += v.boxFaces.y * kReach; stand.z = where(me()).z;
-        logf("the box: started"); handsOn(v, kBox, stand, std::atan2(v.boxFaces.x, -v.boxFaces.y), kKeys);
+        logf("the box: started"); handsOn(v, kBox, stand, std::atan2(v.boxFaces.x, -v.boxFaces.y), g_set.debug && g_set.hands ? Hash(g_set.hands) : kPanel);
         if (g_set.messages) say("You work on the alarm box. Walk away to let go.");
     }
 }
@@ -1058,7 +1063,7 @@ void chest(Visit& v) {
         if (!v.trespass) { v.trespass = true; logf("trespassing in %s: at the safe", v.k->home->name); }   // in an open home by day: no visitor does this
         if (c.key && c.code) { padOn(v); if (g_set.messages) say(("The code is " + codeOf(*v.k) + ". Move to a digit, jump to press it, aim to leave.").c_str()); return; }
         logf("the safe: started, key %d", c.key); Vector3 stand = c.stand; stand.z = where(me()).z; handsOn(v, kChest, stand, std::atan2(-(c.at.x - stand.x), c.at.y - stand.y), c.low ? kKneel : kKeys);
-        if (g_set.messages) say(c.key ? "You open the safe." : "Forcing a safe takes long, and they can hear it. Whoever lives here has the key.");
+        if (g_set.messages) say(c.key ? "You open the safe." : "You force the safe, and they can hear it. Whoever lives here has the key.");
     }
 }
 void leave() {
