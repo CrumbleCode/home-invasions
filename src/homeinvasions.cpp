@@ -214,7 +214,7 @@ struct Job { Vector3 stand; float face = 0; Hash how = 0; uint64_t walk = 0, beg
 struct Scan { const Door* door = nullptr; size_t at = 0; float best = 99.f; Vector3 on, facing; int hits = 0, looks = 0; uint64_t spent = 0; };   // the search for a wall, a little at a time
 struct Ours { int home = -1; void take(int vi) { if (g_yours && home < 0) home = vi, g_yours(vi, 1); } ~Ours() { if (home >= 0) g_yours(home, 0); } };   // given back whichever way the visit ends
 struct Pet { const rules::Dog* dog = nullptr; Resident r; bool made = false, awake = false, dead = false, scared = false, near_ = false; float knows = 0; int barks = 0; float nearest = 99.f; uint64_t nearerAt = 0, roundTill = 0, leapAt = 0; uint64_t tryAt = 0, since = 0, barkAt = 0, biteAt = 0, biteTill = 0, pathAt = 0; };   // the dog of the home; r: it walks as the people do
-struct Strong { rules::Chest is = rules::Chest::None; Object prop; Vector3 at, stand; float face = 0, top = 0; bool low = false; size_t scan = 0; int looks = 0; uint64_t spent = 0; bool placed = false, key = false, open = false, code = false; int tries = 0; uint64_t tryAt = 0, noiseAt = 0; };   // the safe or strongbox of the home
+struct Strong { rules::Chest is = rules::Chest::None; Object prop; Vector3 at, stand; float face = 0, top = 0; bool low = false; size_t scan = 0; int looks = 0; uint64_t spent = 0; bool placed = false, key = false, open = false, code = false; int tries = 0; bool shown = false; uint64_t tryAt = 0, noiseAt = 0, at_ = 0; };   // the safe or strongbox of the home
 struct Visit {
     Ours ours; Scan scan;
     const Known* k = nullptr; ways::Net net;
@@ -801,7 +801,7 @@ void cutAlarm(Visit& v) {  // a button of the game at the box; then it takes a w
         if (g_set.messages) say("You work on the alarm box. Walk away to let go.");
     }
 }
-// ---- The safe or strongbox: on a table or a cupboard, its front to where one can stand. The game's own safes stay shut when they stand loose, so what is in it comes to lie on top.
+// ---- The safe or strongbox: on a table or a cupboard, its front to where one can stand. The game's own safes stay shut when they stand loose, so what is in one comes to lie on top; a strongbox the game opens itself.
 constexpr int kChest = 1001; constexpr Hash kKneel = 0x173F7AA1u;   // the scenario "kneel browse box male average": on the knees, busy with something on the floor
 bool under(float x, float y, float from, float to, float& z, Entity* thing) {
     Vector3 a = where(me()), b; a.x = x; a.y = y; a.z = from; b = a; b.z = to;
@@ -853,7 +853,7 @@ bool putChest(Visit& v) {
 }
 void bringChest(Visit& v) {
     Strong& c = v.chest; const bool safe = c.is == rules::Chest::Safe;
-    if (g_book.empty(v.k->home->name)) { c.is = rules::Chest::None; return; }
+    if (g_book.empty(v.k->home->name) || (!safe && g_book.empty((std::string(v.k->home->name) + "#box").c_str()))) { c.is = rules::Chest::None; logf("the %s was emptied before", safe ? "safe" : "strongbox"); return; }
     rules::Dice d{rules::hashOf(v.k->home->name) ^ 0x94D049BB133111EBull}; c.code = d.chance(.4f);
     const float w = safe ? .39f : .36f, deep = safe ? .33f : .23f, high = safe ? .275f : .136f; const int n = v.k->places->count, first = n ? d.between(0, n - 1) : 0;
     const uint64_t began = GetTickCount64(); const size_t nets = v.net.at.size(), from = nets ? size_t(d.between(0, int(nets) - 1)) : 0, all = size_t(n) + nets * 16;
@@ -870,27 +870,33 @@ void chest(Visit& v) {
     Strong& c = v.chest;
     if (c.is == rules::Chest::None || c.open || !v.stocked || !v.inside) return;
     if (!c.placed) { if (now() >= c.tryAt && now() - v.laidAt > 500) bringChest(v); return; }
-    const bool safe = c.is == rules::Chest::Safe; const char* what = safe ? "safe" : "strongbox";
+    const float d = apart(where(me()), c.stand);
+    if (c.is == rules::Chest::Box) {                                        // the game opens it and puts the cash in: only remember that the player was at it, or it would never be empty
+        c.at_ = d < .9f ? c.at_ ? c.at_ : now() : 0;
+        if (c.at_ && now() - c.at_ > 1500) { c.open = true; g_book.done[std::string(v.k->home->name) + "#box"] = g_book.minutes; g_book.save(); logf("at the strongbox"); }
+        return;
+    }
     if (v.jobFor == kChest) {
         const float t = atWork(v);
-        if (t < 0) { if (g_set.messages) say(safe ? "You let go of the safe." : "You let go of the strongbox."); return; }
-        if (t > 0 && now() >= c.noiseAt && !(safe && c.key)) { c.noiseAt = now() + (safe ? 5000 : 20000); if (safe) loud(v, rules::Noise::Bark); }
-        if (t < rules::opens(c.is, c.key)) return;
+        if (t < 0) { if (g_set.messages) say("You let go of the safe."); return; }
+        if (t > 0 && now() >= c.noiseAt && !c.key) { c.noiseAt = now() + 5000; loud(v, rules::Noise::Bark); }
+        if (t < rules::opens(c.key)) return;
         c.open = true; handsOff(v);
-        rules::Dice d{(g_book.seed + uint64_t(g_book.minutes / std::max(60, g_set.emptyFor)) * 1000003ull) ^ rules::hashOf(v.k->home->name) * 3}; const std::vector<int> in = rules::inChest(c.is, v.k->home->kind, d);
+        rules::Dice dice{(g_book.seed + uint64_t(g_book.minutes / std::max(60, g_set.emptyFor)) * 1000003ull) ^ rules::hashOf(v.k->home->name) * 3}; const std::vector<int> in = rules::inSafe(v.k->home->kind, dice);
         for (size_t i = 0; i < in.size(); ++i) {
             const float side = (float(i) - float(in.size() - 1) * .5f) * .13f; lay(v, in[i], c.at.x + std::cos(c.face) * side, c.at.y + std::sin(c.face) * side, c.top + .03f, c.face);
-            logf("  from the %s: %s", what, rules::kItem[in[i]].name);
+            logf("  from the safe: %s", rules::kItem[in[i]].name);
         }
-        logf("the %s is open after %.1f s", what, t); if (g_set.messages) say(safe ? "The safe is open." : "The strongbox is open."); return;
+        logf("the safe is open after %.1f s", t); if (g_set.messages) say("The safe is open."); return;
     }
     if (v.job.on()) return;
-    const float d = apart(where(me()), c.stand); Vector3 on = c.at; on.z = c.top;
-    if (d < 1.3f) offer(v, kChest, on, safe ? (c.key ? "OPEN SAFE" : "FORCE SAFE") : "FORCE STRONGBOX");
+    Vector3 on = c.at; on.z = c.top;
+    if (d < 1.3f && v.button && v.buttonFor == kChest && c.key != c.shown) takeButton(v);   // other words, now that they have the key
+    if (d < 1.3f) offer(v, kChest, on, c.key ? "OPEN SAFE" : "FORCE SAFE"), c.shown = c.key;
     if (d > 1.8f && v.buttonFor == kChest) takeButton(v);
     if (v.pressed && v.buttonFor == kChest) {
-        logf("the %s: started, key %d", what, c.key); Vector3 stand = c.stand; stand.z = where(me()).z; handsOn(v, kChest, stand, std::atan2(-(c.at.x - stand.x), c.at.y - stand.y), c.low ? kKneel : kKeys);
-        if (g_set.messages) say(!safe ? "You force the strongbox. Walk away to let go." : c.key ? "You open the safe." : "Forcing a safe takes long, and they can hear it. Whoever lives here has the key.");
+        logf("the safe: started, key %d", c.key); Vector3 stand = c.stand; stand.z = where(me()).z; handsOn(v, kChest, stand, std::atan2(-(c.at.x - stand.x), c.at.y - stand.y), c.low ? kKneel : kKeys);
+        if (g_set.messages) say(c.key ? "You open the safe." : "Forcing a safe takes long, and they can hear it. Whoever lives here has the key.");
     }
 }
 void leave() {
