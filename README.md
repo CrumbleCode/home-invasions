@@ -20,7 +20,7 @@ Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors,
 - **Alarms**, most of all in rich and shady homes: first the box beeps, then the siren goes, then the police know. The box hangs by the door: get to it in time and switch it off. It takes a few seconds with both hands.
 - **Silent alarms** make no sound at all: only a light on the box tells you, and the police come without a warning.
 - **Dogs** in about one home in four. Some guard the place and bite, some only bark and wake everybody, some hide from you, some just like company.
-- **Safes** in some rich and shady homes, and small strongboxes in others. A safe can be forced, slowly and loudly, or opened with the key or the code of whoever lives there.
+- **Safes** in some rich and shady homes, and small strongboxes in others. A safe can be forced, slowly and loudly, or opened with the key or the code of whoever lives there. A code you type in yourself on the keypad, and the door swings open.
 - **Some homes are open by day.** You can walk in, but the people there do not know you, and when you stay they treat you as a burglar.
 - **Squats** (with VI Interiors 0.7.1-win.15 or newer): drugs on the mattresses and crates, and people with no patience for strangers. They come at you, they never call the police, and there is always somebody in.
 - **Sometimes nobody is home.** Every home has its own rhythm, so it pays to watch one first (with VI Interiors 0.7.1-win.13 or newer).

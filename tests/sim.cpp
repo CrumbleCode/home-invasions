@@ -92,5 +92,9 @@ int main(int argc, char**) {
     int drugs = 0, things = 0; double worth = 0; for (int i = 0; i < 20000; ++i) { bool has = false; for (int t : stock(Kind::Squat, d)) has = has || (t >= Weed && t <= Coke) || t >= Acid, worth += kItem[t].worth, ++things; drugs += has; }
     printf("squats: drugs in %.0f%%, mean $%.0f, things %.1f\n", drugs / 200., worth / 20000., things / 20000.);
     CHECK(drugs > 20000 * 85 / 100 && worth / 20000. < mean[2]);
+    { bool seen[10] = {}; seen[1] = true;                                    // the keypad: every key can be reached, and no step leaves it
+      for (int n = 0; n < 9; ++n) for (int k = 0; k < 10; ++k) if (seen[k]) for (int s = 0; s < 4; ++s) { const int to = keyNext(k, s == 0 ? 1 : s == 1 ? -1 : 0, s == 2 ? 1 : s == 3 ? -1 : 0); CHECK(to >= 0 && to <= 9); seen[to] = true; }
+      for (const bool s : seen) CHECK(s);
+      CHECK(keyNext(1, 1, 0) == 2 && keyNext(5, 0, 1) == 8 && keyNext(8, 0, 1) == 0 && keyNext(0, 0, -1) == 8); }
     printf(bad ? "%d FAILED\n" : "all good\n", bad); return bad != 0;
 }

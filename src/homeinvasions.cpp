@@ -214,9 +214,10 @@ struct Job { Vector3 stand; float face = 0; Hash how = 0; uint64_t walk = 0, beg
 struct Scan { const Door* door = nullptr; size_t at = 0; float best = 99.f; Vector3 on, facing; int hits = 0, looks = 0; uint64_t spent = 0; };   // the search for a wall, a little at a time
 struct Ours { int home = -1; void take(int vi) { if (g_yours && home < 0) home = vi, g_yours(vi, 1); } ~Ours() { if (home >= 0) g_yours(home, 0); } };   // given back whichever way the visit ends
 struct Pet { const rules::Dog* dog = nullptr; Resident r; bool made = false, awake = false, dead = false, scared = false; float knows = 0; int barks = 0; float nearest = 99.f; uint64_t nearerAt = 0, roundTill = 0, leapAt = 0; uint64_t tryAt = 0, since = 0, barkAt = 0, biteAt = 0, biteTill = 0, pathAt = 0; };   // the dog of the home; r: it walks as the people do
-struct Strong { rules::Chest is = rules::Chest::None; Object prop; Vector3 at, stand, eye; bool sure = false; uint64_t placedAt = 0; float face = 0, top = 0; bool low = false; size_t scan = 0; int looks = 0; uint64_t spent = 0; bool placed = false, key = false, open = false, code = false; int tries = 0; bool shown = false; uint64_t tryAt = 0, noiseAt = 0, at_ = 0; };   // the safe or strongbox of the home
+struct Strong { rules::Chest is = rules::Chest::None; Object prop; Vector3 at, stand, eye; bool sure = false; uint64_t placedAt = 0; float face = 0, top = 0; bool low = false; size_t scan = 0; int looks = 0; uint64_t spent = 0; int hinge = -1; uint64_t swings = 0; bool filled = false, placed = false, key = false, open = false, code = false; int tries = 0; bool shown = false; uint64_t tryAt = 0, noiseAt = 0, at_ = 0; };   // the safe or strongbox of the home
+struct Pad { bool on = false; int cam = 0, at = 1, n = 0, in[4] = {}; bool held = false; uint64_t since = 0, wait = 0, idle = 0; bool right = false; uint64_t done = 0; Vector3 from; };   // the player at the keypad of a safe
 struct Visit {
-    Ours ours; Scan scan;
+    Ours ours; Pad pad; Scan scan;
     const Known* k = nullptr; ways::Net net;
     bool wasLocked = false, open = false, inside = false, out = false, trespass = false, stocked = false, scouted = false; uint64_t laidAt = 0, stockFrom = 0;
     std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; Object box; Entity doorThing; Vector3 boxSpot, boxFaces; bool boxSure = false, pressed = false; int boxTries = 0, button = 0, buttonFor = -1; Job job; int jobFor = -1; uint64_t boxAt = 0; float strange = 0; uint64_t strangeAt = 0; bool asked = false; bool cut = false, beeped = false, loud = false; uint64_t loudAt = 0, brokeAt = 0; Sound sound;
@@ -225,6 +226,7 @@ struct Visit {
 std::unique_ptr<Visit> g_v;
 struct Coming { uint64_t at = 0; int stars = 0; Vector3 to; } g_police;             // on their way, also when the player has gone on to the next home
 Ped me() { return PLAYER::PLAYER_PED_ID(); }
+std::string codeOf(const Known& k);
 float toDoor(const Known& k, const Vector3& p) { float d = 999.f; for (const Door* o : k.doors) d = std::min(d, apart(p, o->x, o->y, o->z + 1.f)); return d; }
 Vector3 where(const Known* k) { Vector3 p; p.x = k->at[0]; p.y = k->at[1]; p.z = k->at[2] + 2.f; return p; }
 uint64_t g_ranAt = 0;  // when the player last ran: a broken lock tells it up to a second late
@@ -447,7 +449,7 @@ void resident(Visit& v, Resident& r, float seconds) {
         if (r.acted && (r.is == C::Fights || r.is == C::Blusters)) turnTo(r, r.nerve < .7f ? C::GivesUp : C::Fights, r.nerve < .7f ? "at gunpoint" : "and the gun does not stop them");
         r.held += seconds;
         if (v.chest.placed && v.chest.is == rules::Chest::Safe && !v.chest.key && !v.chest.open && d < 6.f && r.held > rules::kGivesKey) {
-            v.chest.key = true; logf("the key of the safe, after %.1f s", r.held); if (g_set.messages) say(v.chest.code ? "They tell you the code of the safe." : "They give you the key of the safe.");
+            v.chest.key = true; logf("the key of the safe, after %.1f s", r.held); if (g_set.messages) say(v.chest.code ? ("They tell you the code of the safe: " + codeOf(*v.k) + ".").c_str() : "They give you the key of the safe.");
         }
         r.heldUntil = now() + 2500; r.startCall = now() + 12000;
         return;
@@ -859,7 +861,7 @@ bool putChest(Visit& v) {
 void bringChest(Visit& v) {
     Strong& c = v.chest; const bool safe = c.is == rules::Chest::Safe;
     if (g_book.empty(v.k->home->name) || (!safe && g_book.empty((std::string(v.k->home->name) + "#box").c_str()))) { c.is = rules::Chest::None; logf("the %s was emptied before", safe ? "safe" : "strongbox"); return; }
-    rules::Dice d{rules::hashOf(v.k->home->name) ^ 0x94D049BB133111EBull}; c.code = d.chance(.4f);
+    rules::Dice d{rules::hashOf(v.k->home->name) ^ 0x94D049BB133111EBull}; c.code = d.chance(.4f); if (g_set.debug && g_set.chest > 2) c.key = true, c.code = g_set.chest == 3;   // 3: with the code, 4: with the key
     const float w = safe ? .39f : .36f, deep = safe ? .33f : .23f, high = safe ? .275f : .136f; const int n = v.k->places->count, first = n ? d.between(0, n - 1) : 0;
     const uint64_t began = GetTickCount64(); const size_t nets = v.net.at.size(), from = nets ? size_t(d.between(0, int(nets) - 1)) : 0, all = size_t(n) + nets * 16;
     for (; c.scan < all; ++c.scan) {                                        // furniture first, then the floor: well inside the home, or else anywhere; at most some 10 ms at once
@@ -871,8 +873,90 @@ void bringChest(Visit& v) {
     }
     c.is = rules::Chest::None; logf("no room for the %s", safe ? "safe" : "strongbox"); return;
 }
+// ---- The keypad and the door: the game's own display, keys and hinge, moved the way its own script does it (NATIVE.md). The camera is ours.
+int digitOf(const Known& k, int i) { rules::Dice d{rules::hashOf(k.home->name) ^ 0xC0DEC0DEull}; int n = 0; for (int j = 0; j <= i; ++j) n = d.between(0, 9); return n; }
+std::string codeOf(const Known& k) { std::string t; for (int i = 0; i < 4; ++i) t += char('0' + digitOf(k, i)); return t; }
+void turn(const Object& o, int joint, float to) { vh::invoke<void>(0xE0D1FF3D2AB4AA5Cull, o, joint, to); }
+bool hinged(const Object& o, int joint) { return vh::invoke<BOOL>(0x36281907A619C964ull, o, joint, 0, 0); }
+void light(const Object& o, int key, bool on) {
+    char name[8]; snprintf(name, sizeof name, "key_%d", key); const int b = vh::invoke<int>(0x3893EDB145357016ull, o, rules::joaat(name));
+    if (b > 0 && hinged(o, b)) turn(o, b, on ? 1.f : 0.f);
+}
+void show(const Object& o, const Pad& p) {                                  // a digit, -2 a dash, -1 nothing
+    int d[4]; for (int i = 0; i < 4; ++i) d[i] = i < p.n ? p.in[i] : -2;
+    if (vh::invoke<BOOL>(0x93B20676CEE6B075ull, o, 0)) vh::invoke<void>(0xE6A2A7B65BB06E72ull, o, 0, 0, d[0], d[1], d[2], d[3], -1, -1, -1, -1);
+}
+void padOff(Visit& v) {
+    if (!v.pad.on) return;
+    if (exists(v.chest.prop)) for (int k = 0; k < 10; ++k) light(v.chest.prop, k, false);
+    if (apart(where(me()), v.chest.stand) < 2.5f) { Vector3 to = v.pad.from; ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me(), to, FALSE, FALSE, FALSE, 0.f); ENTITY::SET_ENTITY_HEADING(me(), std::atan2(-(v.chest.at.x - to.x), v.chest.at.y - to.y)); }   // the keys that type also push the player about
+    if (v.pad.cam) { CAM::RENDER_SCRIPT_CAMS(FALSE, TRUE, 400, TRUE, FALSE, 0); CAM::SET_CAM_ACTIVE(v.pad.cam, FALSE); CAM::DESTROY_CAM(v.pad.cam, FALSE); }
+    ENTITY::FREEZE_ENTITY_POSITION(me(), FALSE); ENTITY::SET_ENTITY_VISIBLE(me(), TRUE); v.pad = Pad{};
+}
+void padOn(Visit& v) {
+    Strong& c = v.chest; takeButton(v); v.pad = Pad{}; Pad& p = v.pad; p.on = true; p.since = p.idle = GetTickCount64(); p.from = c.stand; p.from.z = where(me()).z;
+    vh::invoke<BOOL>(0x0BEF5D03B6EBC651ull, c.prop);
+    Vector3 key = c.at; const int b = vh::invoke<int>(0x3893EDB145357016ull, c.prop, rules::joaat("key_5")); key.z = (c.at.z + c.top) * .5f;
+    if (b > 0) key = ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(c.prop, b);
+    Vector3 eye = key; eye.x += std::sin(c.face) * .3f; eye.y -= std::cos(c.face) * .3f; eye.z += .07f;
+    p.cam = CAM::CREATE_CAMERA(0x19286A9u, FALSE); CAM::SET_CAM_COORD(p.cam, eye, TRUE); CAM::POINT_CAM_AT_COORD(p.cam, key); CAM::SET_CAM_FOV(p.cam, 45.f);
+    CAM::SET_CAM_ACTIVE(p.cam, TRUE); CAM::RENDER_SCRIPT_CAMS(TRUE, TRUE, 500, TRUE, FALSE, 0);
+    ENTITY::FREEZE_ENTITY_POSITION(me(), TRUE); ENTITY::SET_ENTITY_VISIBLE(me(), FALSE); show(c.prop, p); light(c.prop, p.at, true); logf("the keypad: key_5 is bone %d, code %s, at %.2f %.2f %.2f", b, g_set.debug ? codeOf(*v.k).c_str() : "-", key.x, key.y, key.z);
+}
+bool wantsOut() {                                                           // INPUT_AIM: right mouse or left trigger; the menu keys do not reach a script here, so Backspace is read from the keyboard
+    static bool held = false; DWORD who = 0; GetWindowThreadProcessId(GetForegroundWindow(), &who);
+    const bool back = who == GetCurrentProcessId() && (GetAsyncKeyState(VK_BACK) & 0x8000), now_ = back && !held; held = back;
+    return now_ || PAD::IS_CONTROL_JUST_PRESSED(0, 0xF84FA74Fu);
+}
+bool pad(Visit& v) {                                                        // true once the code is right
+    Pad& p = v.pad; Strong& c = v.chest; const uint64_t t = GetTickCount64();
+    if (PED::IS_PED_RAGDOLL(me()) || apart(where(me()), c.stand) > 2.f || wantsOut() || t - p.idle > 45000) { logf("the keypad: left"); padOff(v); return false; }
+    if (p.wait) {                                                           // the last digit stays a moment, then it is right or wrong
+        if (t < p.wait) return false;
+        p.wait = 0; if (p.right) return true;
+        p.n = 0; show(c.prop, p); return false;
+    }
+    if (t - p.since < 600) return false;
+    const float lr = PAD::GET_CONTROL_NORMAL(0, 0x4D8FB4C1u), ud = PAD::GET_CONTROL_NORMAL(0, 0xFDA83190u); const bool moves = std::fabs(lr) > .5f || std::fabs(ud) > .5f;
+    if (moves && !p.held) {
+        const int to = rules::keyNext(p.at, std::fabs(lr) > std::fabs(ud) ? (lr > 0 ? 1 : -1) : 0, std::fabs(lr) > std::fabs(ud) ? 0 : (ud > 0 ? 1 : -1));
+        if (to != p.at) { light(c.prop, p.at, false); p.at = to; light(c.prop, p.at, true); }
+        p.idle = t;
+    }
+    p.held = moves;
+    if (PAD::IS_CONTROL_JUST_PRESSED(0, 0xD9D0E1C0u) || PAD::IS_CONTROL_JUST_PRESSED(0, 0xC7B5340Au)) {   // INPUT_JUMP, INPUT_FRONTEND_ACCEPT
+        p.idle = t; p.in[p.n++] = p.at; show(c.prop, p);
+        if (p.n == 4) { p.right = true; for (int i = 0; i < 4; ++i) p.right = p.right && p.in[i] == digitOf(*v.k, i); p.wait = t + (p.right ? 500 : 900); logf("the keypad: %d%d%d%d is %s", p.in[0], p.in[1], p.in[2], p.in[3], p.right ? "right" : "wrong"); if (!p.right && g_set.messages) say("That is not the code."); }
+    }
+    return false;
+}
+void fill(Visit& v) {
+    Strong& c = v.chest; if (c.filled) return;
+    c.filled = true;
+    if (c.hinge >= 0) ENTITY::SET_ENTITY_COLLISION(c.prop, FALSE, FALSE, FALSE);   // its edge and its door kept the game from offering what lies behind them
+    rules::Dice dice{(g_book.seed + uint64_t(g_book.minutes / std::max(60, g_set.emptyFor)) * 1000003ull) ^ rules::hashOf(v.k->home->name) * 3}; const std::vector<int> in = rules::inSafe(v.k->home->kind, dice);
+    for (size_t i = 0; i < in.size(); ++i) {                                // in it, or on it if there is no door that opens
+        const float side = (float(i) - float(in.size() - 1) * .5f) * (c.hinge < 0 ? .13f : .1f), z = c.hinge < 0 ? c.top + .03f : c.at.z + .04f; const float out = c.hinge < 0 ? 0.f : .09f; const bool made = lay(v, in[i], c.at.x + std::cos(c.face) * side + std::sin(c.face) * out, c.at.y + std::sin(c.face) * side - std::cos(c.face) * out, z, c.face);   // well to the front
+        if (made && c.hinge >= 0) ENTITY::FREEZE_ENTITY_POSITION(v.things.back().prop, TRUE);
+        logf("  from the safe: %s", rules::kItem[in[i]].name);
+    }
+}
+void swing(Visit& v) {                                                      // the door, in a second; what is in it comes once it stands ajar, or it would stick out through the shut door
+    Strong& c = v.chest; if (!c.swings) return;
+    const float r = std::min(1.f, float(GetTickCount64() - c.swings) / 1000.f); if (exists(c.prop)) turn(c.prop, c.hinge, r * r * (3 - 2 * r));
+    if (r > .35f) fill(v);
+    if (r >= 1) c.swings = 0;
+}
+void openSafe(Visit& v) {
+    Strong& c = v.chest; c.open = true; vh::invoke<BOOL>(0x0BEF5D03B6EBC651ull, c.prop);
+    for (int b = 0; b < 25 && c.hinge < 0; ++b) if (hinged(c.prop, b)) c.hinge = b;   // the first hinge is the door, the others are the keys
+    if (c.hinge >= 0) { vh::invoke<void>(0xF9576EEE796A546Aull, c.prop, c.hinge, 0, 0); c.swings = GetTickCount64(); }
+    if (c.hinge < 0) fill(v);
+    logf("the safe is open, hinge %d", c.hinge); if (g_set.messages) say("The safe is open.");
+}
 void chest(Visit& v) {
-    Strong& c = v.chest;
+    Strong& c = v.chest; swing(v);
+    if (v.pad.done) { if (GetTickCount64() > v.pad.done) padOff(v); return; }
     if (c.is == rules::Chest::None || c.open || !v.stocked || !v.inside) return;
     if (!c.placed) { if (now() >= c.tryAt && now() - v.laidAt > 500) bringChest(v); return; }
     const float d = apart(where(me()), c.stand);
@@ -891,26 +975,28 @@ void chest(Visit& v) {
         if (c.at_ && now() - c.at_ > 1500) { c.open = true; g_book.done[std::string(v.k->home->name) + "#box"] = g_book.minutes; g_book.save(); logf("at the strongbox"); }
         return;
     }
+    if (v.pad.on) {
+        if (!pad(v)) return;
+        for (int k = 0; k < 10; ++k) light(c.prop, k, false);               // a step back to see the door turn, then the player stands before it again
+        Vector3 in = c.at, eye = c.at; in.z = (c.at.z + c.top) * .5f; eye.x += std::sin(c.face) * 1.f - std::cos(c.face) * .3f; eye.y -= std::cos(c.face) * 1.f + std::sin(c.face) * .3f; eye.z = c.top + .35f;
+        CAM::SET_CAM_COORD(v.pad.cam, eye, TRUE); CAM::POINT_CAM_AT_COORD(v.pad.cam, in);
+        v.pad.done = GetTickCount64() + 2400; openSafe(v); return;
+    }
     if (v.jobFor == kChest) {
         const float t = atWork(v);
         if (t < 0) { if (g_set.messages) say("You let go of the safe."); return; }
         if (t > 0 && now() >= c.noiseAt && !c.key) { c.noiseAt = now() + 5000; loud(v, rules::Noise::Bark); }
         if (t < rules::opens(c.key)) return;
-        c.open = true; handsOff(v);
-        rules::Dice dice{(g_book.seed + uint64_t(g_book.minutes / std::max(60, g_set.emptyFor)) * 1000003ull) ^ rules::hashOf(v.k->home->name) * 3}; const std::vector<int> in = rules::inSafe(v.k->home->kind, dice);
-        for (size_t i = 0; i < in.size(); ++i) {
-            const float side = (float(i) - float(in.size() - 1) * .5f) * .13f; lay(v, in[i], c.at.x + std::cos(c.face) * side, c.at.y + std::sin(c.face) * side, c.top + .03f, c.face);
-            logf("  from the safe: %s", rules::kItem[in[i]].name);
-        }
-        logf("the safe is open after %.1f s", t); if (g_set.messages) say("The safe is open."); return;
+        handsOff(v); openSafe(v); return;
     }
     if (v.job.on()) return;
     Vector3 on = c.at; on.z = c.top;
     if (d < 1.3f && v.button && v.buttonFor == kChest && c.key != c.shown) takeButton(v);   // other words, now that they have the key
-    if (d < 1.3f) offer(v, kChest, on, c.key ? "OPEN SAFE" : "FORCE SAFE"), c.shown = c.key;
+    if (d < 1.3f) offer(v, kChest, on, !c.key ? "FORCE SAFE" : c.code ? "ENTER CODE" : "OPEN SAFE"), c.shown = c.key;
     if (d > 1.8f && v.buttonFor == kChest) takeButton(v);
     if (v.pressed && v.buttonFor == kChest) {
         if (!v.trespass) { v.trespass = true; logf("trespassing in %s: at the safe", v.k->home->name); }   // in an open home by day: no visitor does this
+        if (c.key && c.code) { padOn(v); if (g_set.messages) say(("The code is " + codeOf(*v.k) + ". Move to a digit, jump to press it, aim to leave.").c_str()); return; }
         logf("the safe: started, key %d", c.key); Vector3 stand = c.stand; stand.z = where(me()).z; handsOn(v, kChest, stand, std::atan2(-(c.at.x - stand.x), c.at.y - stand.y), c.low ? kKneel : kKeys);
         if (g_set.messages) say(c.key ? "You open the safe." : "Forcing a safe takes long, and they can hear it. Whoever lives here has the key.");
     }
@@ -918,7 +1004,7 @@ void chest(Visit& v) {
 void leave() {
     if (!g_v) return;
     if (g_v->alarm.on && !g_v->alarm.called) police(*g_v, 2, "the alarm of the home before", std::max(.1f, rules::Alarm::kCalls - g_v->alarm.t));
-    handsOff(*g_v); takeButton(*g_v); if (g_v->box.valid()) remove(g_v->box); if (exists(g_v->chest.prop)) remove(g_v->chest.prop);
+    padOff(*g_v); handsOff(*g_v); takeButton(*g_v); if (g_v->box.valid()) remove(g_v->box); if (exists(g_v->chest.prop)) remove(g_v->chest.prop);
     int left = 0;
     for (Thing& t : g_v->things) if (!t.taken) { ++left; remove(t.prop); }
     if (exists(g_v->pet.r.ped)) remove(g_v->pet.r.ped);
@@ -945,7 +1031,7 @@ void tick(float seconds) {
         const Known* best = nullptr; float bd = 35.f;
         for (const Known& k : g_homes) { const float d = inside == k.vi ? 0.f : std::min(apart(at, k.at[0], k.at[1], k.at[2]), toDoor(k, at)); if (d < bd) bd = d, best = &k; }
         if (!best) return;
-        g_v = std::make_unique<Visit>(); g_v->k = best; g_v->net = netOf(*best->home); g_v->alarm.there = best->facts.alarm; g_v->alarm.silent = best->facts.silent; g_v->chest.is = !g_set.safes ? rules::Chest::None : g_set.chest >= 0 ? rules::Chest(g_set.chest) : rules::chestOf(*best->home); g_v->pet.dog = g_set.dogs ? rules::dogOf(*best->home) : nullptr;
+        g_v = std::make_unique<Visit>(); g_v->k = best; g_v->net = netOf(*best->home); g_v->alarm.there = best->facts.alarm; g_v->alarm.silent = best->facts.silent; g_v->chest.is = !g_set.safes ? rules::Chest::None : g_set.chest >= 0 ? rules::Chest(std::min(g_set.chest, 2)) : rules::chestOf(*best->home); g_v->pet.dog = g_set.dogs ? rules::dogOf(*best->home) : nullptr;
         g_v->wasLocked = g_vi.Locked && g_vi.Locked(best->vi) == 1;
         logf("near %s (kind %d, %s%s%s)", best->home->name, int(best->home->kind), g_v->wasLocked ? "locked" : "open", best->facts.pickOnly ? ", snap gun only" : "", best->facts.alarm ? ", alarm" : "");
     }
@@ -982,7 +1068,7 @@ void tick(float seconds) {
     for (size_t i = 0; i < v.people.size(); ++i) resident(v, v.people[i], seconds);
     dog(v, seconds);
     if (v.alarm.there && g_set.alarms) { hangBox(v); cutAlarm(v); }
-    chest(v);
+    if (!v.pad.on) chest(v);                                                // at the keypad the loop does it, once a frame: a press must not count twice
     if (v.alarm.on) {
         if (!v.beeped) { v.beeped = true; if (!v.alarm.silent) v.sound.loop(L"beep.wav", at, 14.f, g_set.volume * .5f); if (g_set.messages) say(v.alarm.silent ? "A light blinks on the alarm box by the door: a silent alarm. Switch it off, or be quick." : "The alarm box by the door is beeping. Switch it off, or be quick."); }
         if (v.alarm.tick(seconds)) police(v, 2, v.alarm.silent ? "the silent alarm" : "the alarm", 0, v.alarm.silent);
@@ -1014,12 +1100,13 @@ void script() {
             scriptWait(0);
             if (vh::invoke<BOOL>(0xBBCAC00C33D6CC3Cull, g_v->button)) g_v->pressed = true;
         }
-        if (!g_v || !g_v->button) scriptWait(100);
+        for (const uint64_t from = GetTickCount64(); g_v && (g_v->pad.on || g_v->chest.swings) && GetTickCount64() - from < 100;) { scriptWait(0); if (exists(me())) chest(*g_v); }   // the keypad and the door go by the frame
+        if (!g_v || (!g_v->button && !g_v->pad.on && !g_v->chest.swings)) scriptWait(100);
         const uint64_t before = last; const Vector3 stood = place;
         const uint64_t real = GetTickCount64(), passed = std::min<uint64_t>(1000, real - last); last = g_beat = real;
         const uint64_t t = g_clock += passed; const float seconds = float(passed) / 1000.f;
         const Ped m = me();
-        if (!exists(m)) { if (++gone == 20) { if (g_v) { for (Thing& o : g_v->things) remove(o.prop); if (exists(g_v->pet.r.ped)) remove(g_v->pet.r.ped); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); if (exists(g_v->chest.prop)) remove(g_v->chest.prop); } g_v.reset(); g_police = {}; } continue; }
+        if (!exists(m)) { if (++gone == 20) { if (g_v) { if (g_v->pad.on) padOff(*g_v); for (Thing& o : g_v->things) remove(o.prop); if (exists(g_v->pet.r.ped)) remove(g_v->pet.r.ped); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); if (exists(g_v->chest.prop)) remove(g_v->chest.prop); } g_v.reset(); g_police = {}; } continue; }
         gone = 0;
         place = where(m);
         if (real - before > 1500) g_resumed = now();

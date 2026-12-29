@@ -98,6 +98,12 @@ inline std::vector<int> inSafe(Kind k, Dice& d) {
     return t;
 }
 inline float opens(bool key) { return key ? 3.f : 35.f; }                   // seconds; a safe without its key is slow, and it can be heard
+inline int keyNext(int at, int right, int down) {                           // on a keypad: 1 2 3, 4 5 6, 7 8 9 and the 0 under the 8
+    if (at == 0) return down < 0 ? 8 : 0;
+    const int x = (at - 1) % 3, y = (at - 1) / 3, x2 = x + right, y2 = y + down;
+    if (y2 == 3) return 0;
+    return x2 < 0 || x2 > 2 || y2 < 0 ? at : y2 * 3 + x2 + 1;
+}
 constexpr float kGivesKey = 2.5f;                                           // held at gunpoint this long, a resident gives the key
 
 // ---- Dogs: where there is a bed or a bowl for one, and a guard dog in some other homes. Always the same dog, with a character of its own.
