@@ -356,7 +356,7 @@ template <int N> bool sayOne(const Ped& p, const uint32_t (&lines)[N], int from 
 }
 // A blow, inside a home. The game's own fights stop at the stance there, whoever it is and whatever they are told; outside the same people hit (NATIVE.md).
 // So here the mod gives the blow: one of the game's own punches, and it hurts when the fist gets there, if the player still stands before it.
-constexpr float kFist = 1.45f; constexpr int kBlowHurts = 7;
+constexpr float kFist = 1.75f; constexpr int kBlowHurts = 7;
 constexpr const char* kPunches = "gameplay@melee@unarmed@chr_avg@male@combat";
 constexpr const char* kPunch[] = {"att_d2_jab_v1", "att_d2_straight_v1", "att_d2_hook_v1", "att_d2_uppercut_v1"};
 constexpr uint32_t joaat(const char* t) { uint32_t h = 0; for (; *t; ++t) { h += uint8_t(*t); h += h << 10; h ^= h >> 6; } h += h << 3; h ^= h >> 11; return h + (h << 15); }
