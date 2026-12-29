@@ -206,7 +206,7 @@ bool findHomes() {
 struct Resident {
     bool calls = false, dead = false, settled = false, shaken = false, seen = false; float nerve = 0, gunpoint = 0; uint64_t patience = 0, shoutAt = 0;
     Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false, onTheSpot = false;
-    float dialled = 0; bool out = false; uint64_t landsAt = 0, swingAt = 0, swingTill = 0; int playerHealth = 0; uint64_t idleFrom = 0, drawAt = 0, againAt = 0, downAt = 0, downLog = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
+    float dialled = 0; bool out = false; int health = 0; uint64_t landsAt = 0, swingAt = 0, swingTill = 0; int playerHealth = 0; uint64_t idleFrom = 0, drawAt = 0, againAt = 0, downAt = 0, downLog = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
     float held = 0; uint64_t logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
     uint64_t fightsFrom = 0, chaseAt = 0, chasing = 0, nearerAt = 0, roundUntil = 0; float nearest = 0; ways::At goal;   // with bare hands: when to come after the player again, since when, and when to go round what is in the way
     std::vector<ways::At> way; size_t step = 0; uint64_t legAt = 0, closerAt = 0; float closest = 0; bool leaving = false, again = false;   // the way they go, and if it is out of the home
@@ -368,7 +368,9 @@ void swing(Resident& r, const char* clip) {                                 // t
     TASK::PLAY_ENTITY_SCRIPTED_ANIM(r.ped, reinterpret_cast<uint64_t>(b));
 }
 bool blows(Resident& r, float d, bool clear) {                              // true: they are busy with it
-    const Ped m = me(); const Vector3 a = where(r.ped), b = where(m);
+    const Ped m = me(); const Vector3 a = where(r.ped), b = where(m); const int mine = ENTITY::GET_ENTITY_HEALTH(r.ped);
+    if (mine < r.health) { r.landsAt = r.swingTill = 0; r.swingAt = now() + 1300; if (g_set.debug) logf("  sense: hit, and off balance"); }   // hitting them first pays: their own blow is gone
+    r.health = mine;
     if (r.landsAt && now() >= r.landsAt) {
         r.landsAt = 0;
         if (d < kFist + .2f && std::abs(a.z - b.z) < .9f && clear && !PED::IS_PED_RAGDOLL(r.ped)) { PED::APPLY_DAMAGE_TO_PED(m, kBlowHurts, 0, r.ped, FALSE, 0xA2719263u); AUDIO::PLAY_PAIN(m, 1, 0.f, FALSE, FALSE); logf("a blow lands, health %d", ENTITY::GET_ENTITY_HEALTH(m)); }

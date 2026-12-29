@@ -8,7 +8,7 @@
 - **More alarms**, and a new kind: the silent alarm. No beeping and no siren, only a light on the box by the door, and nobody tells you when the police have been warned.
 - **Break the door open and everybody awake reacts at once,** in under a second. Who sleeps needs a few seconds. Before, it took them up to sixteen. The quiet way in, with the snap gun, still wakes nobody.
 - **Who is knocked out stays out,** and does not get up to call the police. Who was held at gunpoint does not try the phone again either, unless they are brave.
-- **Who fights, fights.** They came up to you and then often just stood there, as if there was a wall between you. For the same reason people sometimes did not see you from close by.
+- **Who fights, fights.** They came up to you and then just stood there with their fists up. Now they hit, and standing still gets you killed. Hit them first and their own blow is gone. Who has a gun uses it instead of cowering.
 - **Switching off an alarm is quicker:** 2 seconds at the box instead of 5, 3.5 with the siren on. Walk away and you let go at once, there and at a safe.
 - New settings: `dogs` and `safes`.
 
