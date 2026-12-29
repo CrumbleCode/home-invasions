@@ -32,6 +32,8 @@ Break into the homes of Leonida. A mod for GTA VI on PC, on top of VI Interiors,
   <img src="docs/screenshots/loot.jpg" alt="Cash on a bedside table, with the loot bag on" width="49%">
   <img src="docs/screenshots/resident.jpg" alt="A resident with his hands up while somebody else calls the police" width="49%">
   <img src="docs/screenshots/alarm.jpg" alt="The alarm box on the wall by the door, with the button to switch it off" width="49%">
+  <img src="docs/screenshots/safe.jpg" alt="A resident at the table, held at gunpoint, tells the code of the safe" width="49%">
+  <img src="docs/screenshots/dog.jpg" alt="At a safe, while a guard dog looks on from the kitchen" width="49%">
 </p>
 
 ## You need
