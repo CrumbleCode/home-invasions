@@ -10,7 +10,7 @@ static int bad = 0;
 int main(int argc, char**) {
     if (argc > 1) {                                                         // sim.exe list: every home, its mood and its people
         const char* m[] = {"timid", "runners", "watchful", "defenders", "hotheads", "mixed"}; const char* c[] = {"flees", "hides", "gives up", "fights", "armed", "shouts"};
-        for (const Home& h : kHomes) { printf("%s kind %d %s%s%s:", h.name, int(h.kind), m[int(moodOf(h))], facts(h).alarm ? facts(h).silent ? " SILENT ALARM" : " ALARM" : "", facts(h).pickOnly ? " SNAP" : ""); if (const Dog* g = dogOf(h)) printf(" DOG-%s-%d", g->breed, int(g->is)); for (int p = 0; p < 3; ++p) { const Person w = personOf(h, p); printf(" %s%s %.2f", c[int(w.is)], w.calls ? "+calls" : "", w.nerve); } printf("\n"); }
+        for (const Home& h : kHomes) { printf("%s kind %d %s%s%s:", h.name, int(h.kind), m[int(moodOf(h))], facts(h).alarm ? facts(h).silent ? " SILENT ALARM" : " ALARM" : "", facts(h).pickOnly ? " SNAP" : ""); if (chestOf(h) != Chest::None) printf(chestOf(h) == Chest::Safe ? " SAFE" : " BOX"); if (const Dog* g = dogOf(h)) printf(" DOG-%s-%d", g->breed, int(g->is)); for (int p = 0; p < 3; ++p) { const Person w = personOf(h, p); printf(" %s%s %.2f", c[int(w.is)], w.calls ? "+calls" : "", w.nerve); } printf("\n"); }
         return 0;
     }
     const char* names[] = {"plain", "rich", "shady", "remote"};

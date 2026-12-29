@@ -214,7 +214,7 @@ struct Job { Vector3 stand; float face = 0; Hash how = 0; uint64_t walk = 0, beg
 struct Scan { const Door* door = nullptr; size_t at = 0; float best = 99.f; Vector3 on, facing; int hits = 0, looks = 0; uint64_t spent = 0; };   // the search for a wall, a little at a time
 struct Ours { int home = -1; void take(int vi) { if (g_yours && home < 0) home = vi, g_yours(vi, 1); } ~Ours() { if (home >= 0) g_yours(home, 0); } };   // given back whichever way the visit ends
 struct Pet { const rules::Dog* dog = nullptr; Resident r; bool made = false, awake = false, dead = false, scared = false; float knows = 0; int barks = 0; float nearest = 99.f; uint64_t nearerAt = 0, roundTill = 0, leapAt = 0; uint64_t tryAt = 0, since = 0, barkAt = 0, biteAt = 0, biteTill = 0, pathAt = 0; };   // the dog of the home; r: it walks as the people do
-struct Strong { rules::Chest is = rules::Chest::None; Object prop; Vector3 at, stand; float face = 0, top = 0; bool low = false; size_t scan = 0; int looks = 0; uint64_t spent = 0; bool placed = false, key = false, open = false, code = false; int tries = 0; bool shown = false; uint64_t tryAt = 0, noiseAt = 0, at_ = 0; };   // the safe or strongbox of the home
+struct Strong { rules::Chest is = rules::Chest::None; Object prop; Vector3 at, stand, eye; bool sure = false; uint64_t placedAt = 0; float face = 0, top = 0; bool low = false; size_t scan = 0; int looks = 0; uint64_t spent = 0; bool placed = false, key = false, open = false, code = false; int tries = 0; bool shown = false; uint64_t tryAt = 0, noiseAt = 0, at_ = 0; };   // the safe or strongbox of the home
 struct Visit {
     Ours ours; Scan scan;
     const Known* k = nullptr; ways::Net net;
@@ -827,29 +827,34 @@ bool fits(Visit& v, const Place& p, float w, float deep, float high) {      // f
     Vector3 from = where(me()), h, n; from.x = p.x; from.y = p.y; from.z = z + high * .6f;
     for (int i = 0; i < 8; ++i) if (wall(from, float(i) * .7854f, std::max(w, deep) * .5f + .03f, h, n)) return false;
     for (const Thing& t : v.things) if (!t.taken && exists(t.prop) && apart(where(t.prop), p.x, p.y, z) < .4f) return false;
-    c.at = from; c.at.z = z; c.face = face; c.top = z + high; c.stand = where(me()); c.stand.x = by->x; c.stand.y = by->y; c.stand.z = by->z; return true;
+    c.at = from; c.at.z = z; c.face = face; c.top = z + high; c.stand = where(me()); c.stand.x = by->x; c.stand.y = by->y; c.stand.z = by->z; c.eye = c.stand; c.low = false; return true;
 }
 bool byWall(Visit& v, const ways::At& a, int side, float w, float deep, float high, float offDoor) {   // on the floor, its back to a wall, out of the way
     Strong& c = v.chest; const float floor = a.z - 1.f, dir = float(side) * .7854f; Vector3 from = where(me()), h, n; from.x = a.x; from.y = a.y; from.z = floor + .15f;
     if (!wall(from, dir, 1.5f, h, n) || std::abs(n.z) > .05f || std::hypot(h.x - a.x, h.y - a.y) < .85f) return false;
     const float x = h.x + n.x * (deep * .5f + .03f), y = h.y + n.y * (deep * .5f + .03f), sx = -n.y, sy = n.x;
     if (toDoor(*v.k, {x, y, a.z}) < offDoor) return false;
-    for (const ways::At& o : v.net.at) if (&o != &a && std::abs(o.z - a.z) < .5f && std::hypot(o.x - x, o.y - y) < .5f) return false;   // people walk there
-    for (const float s : {-1.f, 1.f}) for (const float up : {.12f, .5f, 1.f}) {                                          // a flat wall behind all of it, no door or window
-        Vector3 e = from, h2, n2; e.x = x + n.x * .3f + sx * s * (w * .5f + .06f); e.y = y + n.y * .3f + sy * s * (w * .5f + .06f); e.z = floor + up;
-        if (!wall(e, std::atan2(-n.y, -n.x), .9f, h2, n2) || std::abs((h2.x - h.x) * n.x + (h2.y - h.y) * n.y) > .02f) return false;
+    bool free = false; const float px = x + n.x * .72f, py = y + n.y * .72f;
+    for (const ways::At& o : v.net.at) if (std::abs(o.z - a.z) < .5f) {
+        if (&o != &a && std::hypot(o.x - x, o.y - y) < .5f) return false;       // people walk there
+        free = free || std::hypot(o.x - px, o.y - py) < .5f;                    // and where one has to stand is known to be floor: some kitchens let everything through
     }
-    for (const float s : {-1.f, 0.f, 1.f}) for (const float b : {-1.f, 1.f}) { float z = 0; if (!under(x + sx * s * w * .5f + n.x * b * deep * .5f, y + sy * s * w * .5f + n.y * b * deep * .5f, floor + high + .1f, floor - .15f, z, nullptr) || std::abs(z - floor) > .04f) return false; }
+    if (!free) return false;
+    for (const float s : {-1.f, 1.f}) for (const float up : {.12f, .5f, 1.f, 1.4f}) {                                          // a flat wall behind all of it, no door or window
+        Vector3 e = from, h2, n2; e.x = x + n.x * .3f + sx * s * (w * .5f + .06f); e.y = y + n.y * .3f + sy * s * (w * .5f + .06f); e.z = floor + up;
+        if (!wall(e, std::atan2(-n.y, -n.x), .9f, h2, n2) || std::abs((h2.x - h.x) * n.x + (h2.y - h.y) * n.y) > (up > 1.2f ? .07f : .02f)) return false;   // up there a picture may hang
+    }
+    for (const float s : {-1.f, 0.f, 1.f}) for (const float b : {-1.f, 1.f}) { float z = 0; if (!under(x + sx * s * w * .5f + n.x * b * deep * .5f, y + sy * s * w * .5f + n.y * b * deep * .5f, floor + 1.7f, floor - .15f, z, nullptr) || std::abs(z - floor) > .04f) return false; }   // from high up: kitchen cupboards let a ray through, but not the top on them
     Vector3 mid = from, h3, n3; mid.x = x; mid.y = y; if (wall(mid, std::atan2(sy, sx), w * .5f + .08f, h3, n3) || wall(mid, std::atan2(-sy, -sx), w * .5f + .08f, h3, n3) || wall(mid, std::atan2(n.y, n.x), .7f, h3, n3)) return false;   // room beside it and before it
     float z = floor; under(x, y, floor + .3f, floor - .15f, z, nullptr);
-    c.at = from; c.at.x = x; c.at.y = y; c.at.z = z; c.face = std::atan2(n.x, -n.y); c.top = z + high; c.stand = from; c.stand.x = x + n.x * .72f; c.stand.y = y + n.y * .72f; c.stand.z = a.z; c.low = true; return true;
+    c.at = from; c.at.x = x; c.at.y = y; c.at.z = z; c.face = std::atan2(n.x, -n.y); c.top = z + high; c.stand = from; c.stand.x = x + n.x * .72f; c.stand.y = y + n.y * .72f; c.stand.z = a.z; c.eye = c.stand; c.eye.x = a.x; c.eye.y = a.y; c.low = true; return true;
 }
 bool putChest(Visit& v) {
     Strong& c = v.chest; const bool safe = c.is == rules::Chest::Safe; Vector3 at = c.at; const float deep = .33f;
     if (safe) at.x -= std::sin(c.face) * deep * .5f, at.y += std::cos(c.face) * deep * .5f;   // a safe is measured from its back
     if (!spawnObject(modelKey(!safe ? "prop_am_rob_lockbox_03a" : c.code ? "prop_am_rob_safe_small_keypad_01a" : "prop_am_rob_safe_small_keylock_01a"), at, &c.prop) || !exists(c.prop)) { c.prop = Object{}; return false; }
     ENTITY::FREEZE_ENTITY_POSITION(c.prop, TRUE); ENTITY::SET_ENTITY_COORDS_NO_OFFSET(c.prop, at, FALSE, FALSE, FALSE, 0.f); ENTITY::SET_ENTITY_HEADING(c.prop, c.face);
-    c.placed = true; logf("%s at %.2f %.2f %.2f, stand %.2f %.2f %.2f, %s, %d looks in %d ms", safe ? "safe" : "strongbox", c.at.x, c.at.y, c.at.z, c.stand.x, c.stand.y, c.stand.z, c.low ? "on the floor" : "on furniture", c.looks, int(c.spent)); return true;
+    c.placed = true; c.placedAt = now(); logf("%s at %.2f %.2f %.2f, stand %.2f %.2f %.2f, %s, %d looks in %d ms", safe ? "safe" : "strongbox", c.at.x, c.at.y, c.at.z, c.stand.x, c.stand.y, c.stand.z, c.low ? "on the floor" : "on furniture", c.looks, int(c.spent)); return true;
 }
 void bringChest(Visit& v) {
     Strong& c = v.chest; const bool safe = c.is == rules::Chest::Safe;
@@ -871,6 +876,16 @@ void chest(Visit& v) {
     if (c.is == rules::Chest::None || c.open || !v.stocked || !v.inside) return;
     if (!c.placed) { if (now() >= c.tryAt && now() - v.laidAt > 500) bringChest(v); return; }
     const float d = apart(where(me()), c.stand);
+    if (!c.sure && now() - c.placedAt > 3000 && !v.job.on()) {              // some furniture comes a moment later: is it still in the open?
+        Vector3 e = c.eye, h, n; e.z = (c.at.z + c.top) * .5f; Entity thing{}; const float far_ = std::hypot(c.at.x - e.x, c.at.y - e.y);
+        c.sure = wall(e, std::atan2(c.at.y - e.y, c.at.x - e.x), far_ + .1f, h, n, &thing) && thing == c.prop;
+        float top = 0; if (c.sure && c.low) c.sure = under(c.at.x, c.at.y, c.at.z + 1.7f, c.at.z - .1f, top, nullptr) && top < c.top + .06f;
+        if (!c.sure) {
+            logf("the %s is behind something, again", c.is == rules::Chest::Safe ? "safe" : "strongbox"); if (v.buttonFor == kChest) takeButton(v);
+            remove(c.prop); c.placed = false; c.scan = 0; c.tryAt = now() + 500; if (++c.tries > 4) c.is = rules::Chest::None; return;
+        }
+        logf("it stands well");
+    }
     if (c.is == rules::Chest::Box) {                                        // the game opens it and puts the cash in: only remember that the player was at it, or it would never be empty
         c.at_ = d < .9f ? c.at_ ? c.at_ : now() : 0;
         if (c.at_ && now() - c.at_ > 1500) { c.open = true; g_book.done[std::string(v.k->home->name) + "#box"] = g_book.minutes; g_book.save(); logf("at the strongbox"); }
