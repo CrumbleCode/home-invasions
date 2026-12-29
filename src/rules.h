@@ -86,6 +86,20 @@ struct Facts { bool alarm, pickOnly, silent; };                             // s
 inline Facts facts(const Home& h) { Dice d{hashOf(h.name)}; const KindRules& r = of(h.kind); Facts f; f.alarm = d.chance(r.alarm); f.pickOnly = d.chance(r.pickOnly);
     f.silent = f.alarm && d.chance(h.kind == Kind::Rich ? .35f : h.kind == Kind::Shady ? .15f : .10f); return f; }
 
+// ---- Safes and strongboxes: they stand on the furniture, as the game puts its own. Which home has one never changes; what is in it does.
+enum class Chest { None, Box, Safe };
+inline Chest chestOf(const Home& h) {
+    static const float safe[] = {0, .45f, .35f, 0, 0}, box[] = {.12f, .2f, .2f, .15f, 0}; Dice d{hashOf(h.name) ^ 0xD1B54A32D192ED03ull}; const float r = d.roll(); const int k = int(h.kind);
+    return r < safe[k] ? Chest::Safe : r < safe[k] + box[k] ? Chest::Box : Chest::None;
+}
+inline std::vector<int> inChest(Chest c, Kind k, Dice& d) {
+    static const int box[] = {CashRoll, Bills, FatEnvelope, CashPile, Jewels}, safe[] = {FatClip, FatRoll, FatEnvelope, CashPile, Jewels, Jewels}; std::vector<int> t;
+    for (int i = c == Chest::Safe ? 3 : c == Chest::Box ? d.between(1, 2) : 0; i > 0; --i) t.push_back(c == Chest::Box ? box[d.between(0, 4)] : k == Kind::Shady && d.chance(.25f) ? int(Coke) : safe[d.between(0, 5)]);
+    return t;
+}
+inline float opens(Chest c, bool key) { return c == Chest::Box ? 8.f : key ? 3.f : 35.f; }   // seconds; a safe without its key is slow, and it can be heard
+constexpr float kGivesKey = 2.5f;                                           // held at gunpoint this long, a resident gives the key
+
 // ---- Dogs: where there is a bed or a bowl for one, and a guard dog in some other homes. Always the same dog, with a character of its own.
 enum class Temper { Guards, Barks, Shy, Kind };                             // attacks who comes in; makes a noise and wakes everybody; runs from you; does not mind you
 struct Dog { const char* model; const char* breed; Temper is; };

@@ -86,6 +86,9 @@ int main(int argc, char**) {
         printf("\n");
     }
     CHECK(strangerFor(Kind::Squat) > kAsks && strangerFor(Kind::Plain) == kStranger);
+    { int n[3] = {}, wrong = 0; for (const Home& h : kHomes) { const Chest c = chestOf(h); ++n[int(c)]; wrong += (c == Chest::Safe && h.kind != Kind::Rich && h.kind != Kind::Shady) || (c != Chest::None && h.kind == Kind::Squat); }
+      double w[3] = {}; for (int c = 1; c < 3; ++c) for (int i = 0; i < 20000; ++i) for (int t : inChest(Chest(c), i % 2 ? Kind::Rich : Kind::Shady, d)) w[c] += kItem[t].worth / 20000.;
+      printf("strongboxes %d (about $%.0f), safes %d (about $%.0f)\n", n[1], w[1], n[2], w[2]); if (wrong || n[1] < 10 || n[2] < 5 || w[2] < w[1] || w[2] > 900) printf("FAILED: safes\n"), exit(1); }
     int drugs = 0, things = 0; double worth = 0; for (int i = 0; i < 20000; ++i) { bool has = false; for (int t : stock(Kind::Squat, d)) has = has || (t >= Weed && t <= Coke) || t >= Acid, worth += kItem[t].worth, ++things; drugs += has; }
     printf("squats: drugs in %.0f%%, mean $%.0f, things %.1f\n", drugs / 200., worth / 20000., things / 20000.);
     CHECK(drugs > 20000 * 85 / 100 && worth / 20000. < mean[2]);
