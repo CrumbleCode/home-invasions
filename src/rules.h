@@ -204,14 +204,16 @@ inline float notice(float now, const Senses& s, float seconds) {
 }
 enum class Noise { DoorBroken, Shot, AlarmLoud, Bark };
 inline float wake(Noise n, float metres) {                      // how much of a loud noise reaches somebody, asleep or not
-    const float reach = n == Noise::DoorBroken ? 18.f : n == Noise::Shot ? 60.f : n == Noise::Bark ? 16.f : 45.f;
+    const float reach = n == Noise::DoorBroken ? 30.f : n == Noise::Shot ? 60.f : n == Noise::Bark ? 16.f : 45.f;
     return metres >= reach ? 0.f : std::min(1.f, 1.3f * (1.f - metres / reach));
 }
 
 // A loud noise somebody took notice of: they go and look, and find the burglar out by themselves. Seconds until then; 0: they did not take notice.
 inline float findsOut(Noise n, float metres, bool asleep, float roll) {
     const float w = wake(n, metres);
-    return w < kUneasy ? 0.f : (asleep ? 9.f : 3.f) + 7.f * roll + 6.f * (1.f - w);
+    if (w < kUneasy) return 0.f;
+    if (n != Noise::Bark) return (asleep ? 1.5f + 1.5f * roll : .1f) + .04f * metres;      // a door that is kicked in, a shot, the siren: at once, or as soon as they are out of bed
+    return (asleep ? 9.f : 3.f) + 7.f * roll + 6.f * (1.f - w);
 }
 
 // ---- An open home by day: a stranger may come in, but not stay. Seconds in which somebody there sees them.

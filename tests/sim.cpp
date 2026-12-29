@@ -53,7 +53,7 @@ int main(int argc, char**) {
     a = 0; for (int i = 0; i < 20; ++i) a = notice(a, {true, false, true, true}, .1f); CHECK(a == 0);          // eyes shut
     CHECK(wake(Noise::DoorBroken, 3) >= kUneasy && wake(Noise::DoorBroken, 30) == 0);
     // A broken door: somebody awake near by is there before somebody asleep; who is far away never comes; nobody comes at once.
-    CHECK(findsOut(Noise::DoorBroken, 3, false, .5f) < findsOut(Noise::DoorBroken, 3, true, .5f) && findsOut(Noise::DoorBroken, 25, false, 0) == 0 && findsOut(Noise::DoorBroken, 0, false, 0) >= 3);
+    CHECK(findsOut(Noise::DoorBroken, 3, false, .5f) < findsOut(Noise::DoorBroken, 3, true, .5f) && findsOut(Noise::DoorBroken, 25, false, 0) == 0 && findsOut(Noise::DoorBroken, 20, false, 1) > 0 && findsOut(Noise::DoorBroken, 20, false, 1) < 1 && findsOut(Noise::DoorBroken, 20, true, 1) < 4 && findsOut(Noise::Bark, 0, false, 0) >= 3);
     Alarm al; al.there = true; CHECK(!al.tick(99)); al.opened(); int told = 0; for (int i = 0; i < 1000; ++i) { told += al.tick(.1f); if (i == 50) CHECK(!al.loud()); if (i == 200) CHECK(al.loud()); } CHECK(told == 1);
     Alarm none; none.opened(); CHECK(!none.tick(1000));
     // Nobody home: over a hundred days, how many homes are empty at each hour? Never all, and at night hardly any. And every home is in at some time.

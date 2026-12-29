@@ -18,6 +18,7 @@
 #include "natives.h"  // ViceHook SDK
 #include "vi_interiors.h"
 #include "places.h"
+#include "rooms.h"
 #include "rules.h"
 #include "start.h"
 #include "ways.h"
@@ -214,7 +215,7 @@ struct Job { Vector3 stand; float face = 0; Hash how = 0; uint64_t walk = 0, beg
 struct Scan { const Door* door = nullptr; size_t at = 0; float best = 99.f; Vector3 on, facing; int hits = 0, looks = 0; uint64_t spent = 0; };   // the search for a wall, a little at a time
 struct Ours { int home = -1; void take(int vi) { if (g_yours && home < 0) home = vi, g_yours(vi, 1); } ~Ours() { if (home >= 0) g_yours(home, 0); } };   // given back whichever way the visit ends
 struct Pet { const rules::Dog* dog = nullptr; Resident r; bool made = false, awake = false, dead = false, scared = false; float knows = 0; int barks = 0; float nearest = 99.f; uint64_t nearerAt = 0, roundTill = 0, leapAt = 0; uint64_t tryAt = 0, since = 0, barkAt = 0, biteAt = 0, biteTill = 0, pathAt = 0; };   // the dog of the home; r: it walks as the people do
-struct Strong { rules::Chest is = rules::Chest::None; Object prop; Vector3 at, stand, eye; bool sure = false; uint64_t placedAt = 0; float face = 0, top = 0; bool low = false; size_t scan = 0; int looks = 0; uint64_t spent = 0; int hinge = -1; uint64_t swings = 0; bool filled = false, placed = false, key = false, open = false, code = false; int tries = 0; bool shown = false; uint64_t tryAt = 0, noiseAt = 0, at_ = 0; };   // the safe or strongbox of the home
+struct Strong { rules::Chest is = rules::Chest::None; Object prop, under; Vector3 at, stand, eye; bool sure = false; uint64_t placedAt = 0; float face = 0, top = 0; bool low = false; size_t scan = 0; int looks = 0; uint64_t spent = 0; bool wall = false; std::vector<int> rooms; int hinge = -1; uint64_t swings = 0; bool filled = false, placed = false, key = false, open = false, code = false; int tries = 0; bool shown = false; uint64_t tryAt = 0, noiseAt = 0, at_ = 0; };   // the safe or strongbox of the home
 struct Pad { bool on = false; int cam = 0, at = 1, n = 0, in[4] = {}; bool held = false; uint64_t since = 0, wait = 0, idle = 0; bool right = false; uint64_t done = 0; Vector3 from; };   // the player at the keypad of a safe
 struct Visit {
     Ours ours; Pad pad; Scan scan;
@@ -685,12 +686,12 @@ void scout(Visit& v) {  // standing still at the door
     if (g_set.residents && v.people.empty() && now() - v.began < 25000 && !(g_away && isOut(*v.k, today(), CLOCK::GET_CLOCK_HOURS()))) return;   // somebody should be in: just after a save loads they can take a while
     v.scouted = true;
     const bool sleeping = std::all_of(v.people.begin(), v.people.end(), [](const Resident& r) { return asleep(r); });
-    std::string t = v.people.empty() ? "No sound from inside." : sleeping ? "It is quiet. Somebody is home, asleep by the sound of it." : v.people.size() > 1 ? "More than one voice inside." : "Somebody is moving around inside.";
+    std::string t = !g_set.residents ? "" : v.people.empty() ? "No sound from inside." : sleeping ? "It is quiet. Somebody is home, asleep by the sound of it." : v.people.size() > 1 ? "More than one voice inside." : "Somebody is moving around inside.";
     if (v.k->facts.alarm && g_set.alarms) t += v.k->facts.silent ? " It has a silent alarm: the box is inside, by the door." : " It has an alarm: the box is inside, by the door.";
     if (exists(v.pet.r.ped) && !v.pet.dead) { t += v.pet.dog->is == rules::Temper::Guards ? " A dog growls behind the door." : " There is a dog."; if (v.pet.dog->is != rules::Temper::Shy) TASK::TASK_BARK(v.pet.r.ped, me(), FALSE); }
     if (v.k->facts.pickOnly) t += " This door won't give: it takes a snap gun.";
     if (g_book.empty(v.k->home->name)) t += " You have been here not long ago.";
-    say(t.c_str());
+    if (!t.empty()) say(t.c_str() + (t[0] == ' '));
 }
 // The alarm box: the game's own key panel, on a wall near the door. Nobody made places for it, so the mod looks for a piece of wall when the home is there.
 bool wall(const Vector3& from, float a, float far_, Vector3& hit, Vector3& normal, Entity* thing) {
@@ -829,14 +830,26 @@ bool fits(Visit& v, const Place& p, float w, float deep, float high) {      // f
     Vector3 from = where(me()), h, n; from.x = p.x; from.y = p.y; from.z = z + high * .6f;
     for (int i = 0; i < 8; ++i) if (wall(from, float(i) * .7854f, std::max(w, deep) * .5f + .03f, h, n)) return false;
     for (const Thing& t : v.things) if (!t.taken && exists(t.prop) && apart(where(t.prop), p.x, p.y, z) < .4f) return false;
-    c.at = from; c.at.z = z; c.face = face; c.top = z + high; c.stand = where(me()); c.stand.x = by->x; c.stand.y = by->y; c.stand.z = by->z; c.eye = c.stand; c.low = false; return true;
+    c.at = from; c.at.z = z; c.face = face; c.top = z + high; c.stand = where(me()); c.stand.x = by->x; c.stand.y = by->y; c.stand.z = by->z; c.eye = c.stand; c.low = false; c.wall = false; return true;
 }
-bool byWall(Visit& v, const ways::At& a, int side, float w, float deep, float high, float offDoor) {   // on the floor, its back to a wall, out of the way
+constexpr float kStandWide = .625f, kStandDeep = .52f, kStandHigh = .6f;      // prop_am_drawers_unit_01a, the bedside drawers these homes have anyway: what a safe stands on
+int roomOf(const Visit& v, const ways::At& a) {                            // 1 a room with a bed, wardrobe or desk, -1 a bathroom or kitchen, 0 another: what one sees from there, over the furniture
+    const Signs* of = nullptr; for (const Signs& o : kSignsOf) if (!strcmp(o.name, v.k->places->name)) { of = &o; break; }
+    if (!of) return 0;
+    float good = 99.f, bad = 99.f; Vector3 from = where(me()), h, n; from.x = a.x; from.y = a.y; from.z = a.z + .75f;
+    for (int i = 0; i < of->count; ++i) {
+        const Sign& o = kSigns[of->first + i]; const float d = std::hypot(o.x - a.x, o.y - a.y); float& best = o.good ? good : bad;
+        if (std::abs(o.z - (a.z - 1.f)) > 1.4f || d > (o.good ? 4.5f : 3.5f) || d >= best) continue;
+        if (d < .9f || !wall(from, std::atan2(o.y - a.y, o.x - a.x), d - .8f, h, n)) best = d;
+    }
+    return bad < 99.f && bad < good + 1.f ? -1 : good < 99.f ? 1 : 0;
+}
+bool byWall(Visit& v, const ways::At& a, int side, float w, float deep, float high, float offDoor) {   // the cabinet, its back to a wall, out of the way
     Strong& c = v.chest; const float floor = a.z - 1.f, dir = float(side) * .7854f; Vector3 from = where(me()), h, n; from.x = a.x; from.y = a.y; from.z = floor + .15f;
     if (!wall(from, dir, 1.5f, h, n) || std::abs(n.z) > .05f || std::hypot(h.x - a.x, h.y - a.y) < .85f) return false;
     const float x = h.x + n.x * (deep * .5f + .03f), y = h.y + n.y * (deep * .5f + .03f), sx = -n.y, sy = n.x;
     if (toDoor(*v.k, {x, y, a.z}) < offDoor) return false;
-    bool free = false; const float px = x + n.x * .72f, py = y + n.y * .72f;
+    bool free = false; const float px = x + n.x * .8f, py = y + n.y * .8f;
     for (const ways::At& o : v.net.at) if (std::abs(o.z - a.z) < .5f) {
         if (&o != &a && std::hypot(o.x - x, o.y - y) < .5f) return false;       // people walk there
         free = free || std::hypot(o.x - px, o.y - py) < .5f;                    // and where one has to stand is known to be floor: some kitchens let everything through
@@ -849,26 +862,38 @@ bool byWall(Visit& v, const ways::At& a, int side, float w, float deep, float hi
     for (const float s : {-1.f, 0.f, 1.f}) for (const float b : {-1.f, 1.f}) { float z = 0; if (!under(x + sx * s * w * .5f + n.x * b * deep * .5f, y + sy * s * w * .5f + n.y * b * deep * .5f, floor + 1.7f, floor - .15f, z, nullptr) || std::abs(z - floor) > .04f) return false; }   // from high up: kitchen cupboards let a ray through, but not the top on them
     Vector3 mid = from, h3, n3; mid.x = x; mid.y = y; if (wall(mid, std::atan2(sy, sx), w * .5f + .08f, h3, n3) || wall(mid, std::atan2(-sy, -sx), w * .5f + .08f, h3, n3) || wall(mid, std::atan2(n.y, n.x), .7f, h3, n3)) return false;   // room beside it and before it
     float z = floor; under(x, y, floor + .3f, floor - .15f, z, nullptr);
-    c.at = from; c.at.x = x; c.at.y = y; c.at.z = z; c.face = std::atan2(n.x, -n.y); c.top = z + high; c.stand = from; c.stand.x = x + n.x * .72f; c.stand.y = y + n.y * .72f; c.stand.z = a.z; c.eye = c.stand; c.eye.x = a.x; c.eye.y = a.y; c.low = true; return true;
+    c.at = from; c.at.x = x; c.at.y = y; c.at.z = z; c.face = std::atan2(n.x, -n.y); c.top = z + high; c.wall = true; c.stand = from; c.stand.x = x + n.x * .8f; c.stand.y = y + n.y * .8f; c.stand.z = a.z; c.eye = c.stand; c.eye.x = a.x; c.eye.y = a.y; c.low = false; return true;
 }
 bool putChest(Visit& v) {
-    Strong& c = v.chest; const bool safe = c.is == rules::Chest::Safe; Vector3 at = c.at; const float deep = .33f;
+    Strong& c = v.chest; const bool safe = c.is == rules::Chest::Safe; const float deep = .33f;
+    if (c.wall && !exists(c.under)) {                                       // the cabinet first; the box comes on it, its front along that of the cabinet
+        Vector3 to = c.at; to.x -= std::sin(c.face) * kStandDeep * .5f; to.y += std::cos(c.face) * kStandDeep * .5f;   // measured from its back
+        if (!spawnObject(modelKey("prop_am_drawers_unit_01a"), to, &c.under) || !exists(c.under)) { c.under = Object{}; return false; }
+        ENTITY::FREEZE_ENTITY_POSITION(c.under, TRUE); ENTITY::SET_ENTITY_COORDS_NO_OFFSET(c.under, to, FALSE, FALSE, FALSE, 0.f); ENTITY::SET_ENTITY_HEADING(c.under, c.face);
+        c.at.z += kStandHigh; c.top = c.at.z + (safe ? .275f : .136f);
+    }
+    Vector3 at = c.at;
     if (safe) at.x -= std::sin(c.face) * deep * .5f, at.y += std::cos(c.face) * deep * .5f;   // a safe is measured from its back
     if (!spawnObject(modelKey(!safe ? "prop_am_rob_lockbox_03a" : c.code ? "prop_am_rob_safe_small_keypad_01a" : "prop_am_rob_safe_small_keylock_01a"), at, &c.prop) || !exists(c.prop)) { c.prop = Object{}; return false; }
     ENTITY::FREEZE_ENTITY_POSITION(c.prop, TRUE); ENTITY::SET_ENTITY_COORDS_NO_OFFSET(c.prop, at, FALSE, FALSE, FALSE, 0.f); ENTITY::SET_ENTITY_HEADING(c.prop, c.face);
-    c.placed = true; c.placedAt = now(); logf("%s at %.2f %.2f %.2f, stand %.2f %.2f %.2f, %s, %d looks in %d ms", safe ? "safe" : "strongbox", c.at.x, c.at.y, c.at.z, c.stand.x, c.stand.y, c.stand.z, c.low ? "on the floor" : "on furniture", c.looks, int(c.spent)); return true;
+    c.placed = true; c.placedAt = now(); logf("%s at %.2f %.2f %.2f, stand %.2f %.2f %.2f, %s, %d looks in %d ms", safe ? "safe" : "strongbox", c.at.x, c.at.y, c.at.z, c.stand.x, c.stand.y, c.stand.z, c.wall ? "on a cabinet of ours" : "on furniture", c.looks, int(c.spent)); return true;
 }
 void bringChest(Visit& v) {
     Strong& c = v.chest; const bool safe = c.is == rules::Chest::Safe;
     if (g_book.empty(v.k->home->name) || (!safe && g_book.empty((std::string(v.k->home->name) + "#box").c_str()))) { c.is = rules::Chest::None; logf("the %s was emptied before", safe ? "safe" : "strongbox"); return; }
     rules::Dice d{rules::hashOf(v.k->home->name) ^ 0x94D049BB133111EBull}; c.code = d.chance(.4f); if (g_set.debug && g_set.chest > 2) c.key = true, c.code = g_set.chest == 3;   // 3: with the code, 4: with the key
     const float w = safe ? .39f : .36f, deep = safe ? .33f : .23f, high = safe ? .275f : .136f; const int n = v.k->places->count, first = n ? d.between(0, n - 1) : 0;
-    const uint64_t began = GetTickCount64(); const size_t nets = v.net.at.size(), from = nets ? size_t(d.between(0, int(nets) - 1)) : 0, all = size_t(n) + nets * 16;
-    for (; c.scan < all; ++c.scan) {                                        // furniture first, then the floor: well inside the home, or else anywhere; at most some 10 ms at once
+    const uint64_t began = GetTickCount64(); const size_t nets = v.net.at.size(), from = nets ? size_t(d.between(0, int(nets) - 1)) : 0, all = size_t(n) + nets * 24;
+    if (exists(c.under)) { if (!putChest(v) && ++c.tries > 4) c.is = rules::Chest::None; return; }   // the cabinet stands, the box was not there yet
+    for (; c.scan < all; ++c.scan) {                                        // furniture first, then a cabinet of its own: by a bed, wardrobe or desk, or else in any room but a bathroom or kitchen; at most some 10 ms at once
         if (GetTickCount64() - began > 10) { c.spent += GetTickCount64() - began; return; }
         ++c.looks; const size_t i = c.scan; bool ok;
         if (i < size_t(n)) ok = fits(v, kPlaces[v.k->places->first + int((size_t(first) + i) % size_t(n))], w, deep, high);
-        else { const size_t j = i - size_t(n); ok = byWall(v, v.net.at[(from + j % (nets * 8) / 8) % nets], int(j % 8), w, deep, high, j < nets * 8 ? 4.f : 1.4f); }
+        else {
+            const size_t j = i - size_t(n), round = j / (nets * 8), at = (from + j % (nets * 8) / 8) % nets; if (c.rooms.size() != nets) c.rooms.assign(nets, 9);
+            if (c.rooms[at] == 9) c.rooms[at] = roomOf(v, v.net.at[at]);
+            ok = c.rooms[at] >= (round == 0 ? 1 : 0) && byWall(v, v.net.at[at], int(j % 8), kStandWide, kStandDeep, kStandHigh + high, round < 2 ? 2.5f : 1.4f);
+        }
         if (ok) { c.spent += GetTickCount64() - began; if (!putChest(v)) c.tryAt = now() + 1500, c.is = ++c.tries > 4 ? rules::Chest::None : c.is; return; }
     }
     c.is = rules::Chest::None; logf("no room for the %s", safe ? "safe" : "strongbox"); return;
@@ -1004,7 +1029,7 @@ void chest(Visit& v) {
 void leave() {
     if (!g_v) return;
     if (g_v->alarm.on && !g_v->alarm.called) police(*g_v, 2, "the alarm of the home before", std::max(.1f, rules::Alarm::kCalls - g_v->alarm.t));
-    padOff(*g_v); handsOff(*g_v); takeButton(*g_v); if (g_v->box.valid()) remove(g_v->box); if (exists(g_v->chest.prop)) remove(g_v->chest.prop);
+    padOff(*g_v); handsOff(*g_v); takeButton(*g_v); if (g_v->box.valid()) remove(g_v->box); if (exists(g_v->chest.prop)) remove(g_v->chest.prop); if (exists(g_v->chest.under)) remove(g_v->chest.under);
     int left = 0;
     for (Thing& t : g_v->things) if (!t.taken) { ++left; remove(t.prop); }
     if (exists(g_v->pet.r.ped)) remove(g_v->pet.r.ped);
@@ -1106,12 +1131,12 @@ void script() {
         const uint64_t real = GetTickCount64(), passed = std::min<uint64_t>(1000, real - last); last = g_beat = real;
         const uint64_t t = g_clock += passed; const float seconds = float(passed) / 1000.f;
         const Ped m = me();
-        if (!exists(m)) { if (++gone == 20) { if (g_v) { if (g_v->pad.on) padOff(*g_v); for (Thing& o : g_v->things) remove(o.prop); if (exists(g_v->pet.r.ped)) remove(g_v->pet.r.ped); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); if (exists(g_v->chest.prop)) remove(g_v->chest.prop); } g_v.reset(); g_police = {}; } continue; }
+        if (!exists(m)) { if (++gone == 20) { if (g_v) { if (g_v->pad.on) padOff(*g_v); for (Thing& o : g_v->things) remove(o.prop); if (exists(g_v->pet.r.ped)) remove(g_v->pet.r.ped); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); if (exists(g_v->chest.prop)) remove(g_v->chest.prop); if (exists(g_v->chest.under)) remove(g_v->chest.under); } g_v.reset(); g_police = {}; } continue; }
         gone = 0;
         place = where(m);
         if (real - before > 1500) g_resumed = now();
         if (g_resumed && now() - g_resumed < 20000 && apart(place, stood) > 40.f) {   // somewhere else at once, just after the menu: a save was loaded, none of it happened
-            if (g_v) { for (Thing& o : g_v->things) remove(o.prop); if (exists(g_v->pet.r.ped)) remove(g_v->pet.r.ped); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); if (exists(g_v->chest.prop)) remove(g_v->chest.prop); }
+            if (g_v) { for (Thing& o : g_v->things) remove(o.prop); if (exists(g_v->pet.r.ped)) remove(g_v->pet.r.ped); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); if (exists(g_v->chest.prop)) remove(g_v->chest.prop); if (exists(g_v->chest.under)) remove(g_v->chest.under); }
             g_v.reset(); g_police = {}; g_ranAt = g_resumed = 0; logf("a save was loaded"); continue;
         }
         if (ENTITY::IS_ENTITY_DEAD(m)) { leave(); g_police = {}; continue; }
