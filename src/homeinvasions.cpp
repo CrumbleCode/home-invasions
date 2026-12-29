@@ -85,11 +85,11 @@ struct Sound {
     ~Sound() { stop(); }
 };
 
-struct Settings { bool messages = true, alarms = true, police = true, residents = true, nobodyHome = true; int emptyFor = 336; bool debug = false; int everybody = -1, calling = -1; float volume = .5f; } g_set;  // minutes of play: a week in the game
+struct Settings { bool messages = true, alarms = true, police = true, residents = true, nobodyHome = true, dogs = true; int emptyFor = 336; bool debug = false; int everybody = -1, calling = -1; float volume = .5f; } g_set;  // minutes of play: a week in the game
 void loadSettings() {
     const std::wstring f = g_dir + L"\\HomeInvasions.ini";
     auto on = [&](const wchar_t* k, int d) { return int(GetPrivateProfileIntW(L"HomeInvasions", k, d, f.c_str())); };
-    g_set = {on(L"messages", 1) != 0, on(L"alarms", 1) != 0, on(L"police", 1) != 0, on(L"residents", 1) != 0, on(L"nobody_home", 1) != 0, std::max(0, on(L"empty_for_minutes", 336)), on(L"debug", 0) != 0, on(L"everybody", -1), on(L"everybody_calls", -1), float(std::clamp(on(L"alarm_volume", 50), 0, 100)) / 100.f};
+    g_set = {on(L"messages", 1) != 0, on(L"alarms", 1) != 0, on(L"police", 1) != 0, on(L"residents", 1) != 0, on(L"nobody_home", 1) != 0, on(L"dogs", 1) != 0, std::max(0, on(L"empty_for_minutes", 336)), on(L"debug", 0) != 0, on(L"everybody", -1), on(L"everybody_calls", -1), float(std::clamp(on(L"alarm_volume", 50), 0, 100)) / 100.f};
 }
 
 // ---- The game
@@ -213,12 +213,13 @@ struct Thing { Object prop; int item; bool taken = false; };
 struct Job { Vector3 stand; float face = 0; Hash how = 0; uint64_t walk = 0, began = 0; bool on() const { return walk || began; } };   // something the player does with their hands, standing in one place
 struct Scan { const Door* door = nullptr; size_t at = 0; float best = 99.f; Vector3 on, facing; int hits = 0, looks = 0; uint64_t spent = 0; };   // the search for a wall, a little at a time
 struct Ours { int home = -1; void take(int vi) { if (g_yours && home < 0) home = vi, g_yours(vi, 1); } ~Ours() { if (home >= 0) g_yours(home, 0); } };   // given back whichever way the visit ends
+struct Pet { const rules::Dog* dog = nullptr; Resident r; bool made = false, awake = false, dead = false, scared = false, near_ = false; float knows = 0; int barks = 0; float nearest = 99.f; uint64_t nearerAt = 0, roundTill = 0, leapAt = 0; uint64_t tryAt = 0, since = 0, barkAt = 0, biteAt = 0, biteTill = 0, pathAt = 0; };   // the dog of the home; r: it walks as the people do
 struct Visit {
     Ours ours; Scan scan;
     const Known* k = nullptr; ways::Net net;
     bool wasLocked = false, open = false, inside = false, out = false, trespass = false, stocked = false, scouted = false; uint64_t laidAt = 0, stockFrom = 0;
     std::vector<Thing> things; std::vector<Resident> people; rules::Alarm alarm; Object box; Entity doorThing; Vector3 boxSpot, boxFaces; bool boxSure = false, pressed = false; int boxTries = 0, button = 0, buttonFor = -1; Job job; int jobFor = -1; uint64_t boxAt = 0; float strange = 0; uint64_t strangeAt = 0; bool asked = false; bool cut = false, beeped = false, loud = false; uint64_t loudAt = 0, brokeAt = 0; Sound sound;
-    int taken = 0, worth = 0; uint64_t atDoor = 0, began = now();
+    Pet pet; int taken = 0, worth = 0; uint64_t atDoor = 0, began = now();
 };
 std::unique_ptr<Visit> g_v;
 struct Coming { uint64_t at = 0; int stars = 0; Vector3 to; } g_police;             // on their way, also when the player has gone on to the next home
@@ -422,7 +423,7 @@ void getAway(Visit& v, Resident& r, bool outside) {  // out of the home, or else
     if (w.empty()) TASK::TASK_FLEE_PED(r.ped, me(), 0, -1); else go(r, std::move(w));
 }
 bool stopped(const Resident& r) { return PED::IS_PED_RAGDOLL(r.ped); }  // knocked down: no call for now
-void police(Visit& v, int stars, const char* why, float later = 0) {
+void police(Visit& v, int stars, const char* why, float later = 0, bool untold = false) {
     if (!g_set.police) return;
     if (PLAYER::GET_MAX_WANTED_LEVEL() <= 0) return logf("%s, but another mod keeps the police away", why);
     if (g_police.at && apart(g_police.to, where(v.k)) > 60.f) g_police = {};   // a call from another home: that is where they go now
@@ -430,7 +431,7 @@ void police(Visit& v, int stars, const char* why, float later = 0) {
     g_police.stars = std::max(g_police.at ? g_police.stars : 0, stars);
     if (!g_police.at) g_police.at = now() + uint64_t((rules::kPoliceAfterCall + later) * 1000), g_police.to = where(v.k);
     logf("police told: %s, %d stars", why, stars);
-    if (g_set.messages && !later && first) say("The police know. Get out of there.");
+    if (g_set.messages && !later && first && !untold) say("The police know. Get out of there.");
 }
 void resident(Visit& v, Resident& r, float seconds) {
     using C = rules::Character;
@@ -577,6 +578,91 @@ void resident(Visit& v, Resident& r, float seconds) {
     if (r.dialled >= rules::kDial) { r.told = true; hangUp(r); vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); if (r.leaving) TASK::TASK_FLEE_PED(r.ped, me(), 0, -1); else getAway(v, r, r.is == C::Flees); police(v, 1, "a resident called"); }
 }
 
+// ---- The dog of the home. It walks as the people do; the game gives it its bark and its bite.
+bool wall(const Vector3& from, float a, float far_, Vector3& hit, Vector3& normal, Entity* thing);
+constexpr float kBite = 1.35f; constexpr int kBiteHurts = 12;
+bool bringDog(Visit& v) {                                                   // near its bed or bowl; in other homes where it can see who comes in
+    Pet& p = v.pet;
+    if (v.net.empty() || now() - v.began < 2500 || now() < p.tryAt) return false;
+    p.tryAt = now() + 1500;
+    rules::Dice d{rules::hashOf(v.k->home->name) ^ 0x2545F4914F6CDD1Dull}; const rules::DogSpot at = rules::dogSpot(*v.k->home);
+    const ways::At *best = nullptr, *in = nullptr; float bd = 1e9f, nd = 9.f;
+    const bool guards = p.dog->is == rules::Temper::Guards; const Door* front = v.k->doors.empty() ? nullptr : v.k->doors[0];
+    if (guards && front) for (const ways::At& a : v.net.at) if (const float o = std::hypot(a.x - front->x, a.y - front->y); o < nd && std::abs(a.z - 1.f - front->z) < 1.f) nd = o, in = &a;   // just inside the front door
+    for (int pass = in ? 0 : 1; pass < 2 && !best; ++pass) for (const ways::At& a : v.net.at) {
+        float o;
+        if (!pass) {                                                        // a guard is of no use behind a door it cannot open: on this floor, and in sight of the front door
+            const float far_ = std::hypot(a.x - in->x, a.y - in->y); Vector3 from, h, n; from.x = in->x; from.y = in->y; from.z = in->z;
+            if (std::abs(a.z - in->z) > .5f || far_ < 1.5f || far_ > 9.f || wall(from, std::atan2(a.y - in->y, a.x - in->x), far_, h, n, nullptr)) continue;
+        }
+        if (at.there && std::hypot(a.x - at.x, a.y - at.y) < 4.f) o = std::hypot(a.x - at.x, a.y - at.y) + 3.f * std::abs(a.z - 1.f - at.z);
+        else { const float off = toDoor(*v.k, {a.x, a.y, a.z}); o = 100.f + std::abs(off - 4.5f) + d.roll(); }
+        if (o < bd) bd = o, best = &a;
+    }
+    if (!best) return false;
+    Place floor{best->x, best->y, best->z - 1.f, 2};
+    if (!felt(floor)) return false;                                         // the inside is not there yet
+    Vector3 to; to.x = floor.x; to.y = floor.y; to.z = floor.z + .35f;
+    if (!spawnPed(modelKey(p.dog->model), to, d.roll() * 6.28f, &p.r.ped) || !exists(p.r.ped)) { logf("the dog was not made"); return false; }
+    p.made = true; PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p.r.ped, TRUE);
+    static const char* const is[] = {"guards", "barks", "is shy", "is kind"};
+    logf("dog: a %s that %s, at %.2f %.2f %.2f", p.dog->breed, is[int(p.dog->is)], to.x, to.y, to.z); return true;
+}
+void bark(Visit& v) {
+    TASK::TASK_BARK(v.pet.r.ped, me(), FALSE); v.pet.barkAt = now() + 2200 + v.pet.barks % 3 * 700;
+    if (v.trespass && v.pet.barks < 3) loud(v, rules::Noise::Bark);
+    ++v.pet.barks;
+}
+void towards(Visit& v, float speed, bool clear) {                           // up to the player: straight when it sees them, or else through the home
+    Pet& p = v.pet; const Vector3 a = where(p.r.ped), b = where(me()); const float d = apart(a, b);
+    if (d < p.nearest - .25f || d > p.nearest + 1.5f) p.nearest = d, p.nearerAt = now();
+    if (now() - p.nearerAt > 1200 && now() > p.roundTill && d > kBite + .25f) p.roundTill = now() + 5000, p.nearerAt = now() + 5000, p.pathAt = 0, p.nearest = 99.f;   // something is in the way: round it
+    if (clear && std::abs(a.z - b.z) < .9f && now() >= p.roundTill) { p.r.way.clear(); if (now() >= p.pathAt) p.pathAt = now() + 500, straightTo(p.r.ped, where(me()), speed, 2000); return; }
+    if (p.r.way.empty() && now() >= p.pathAt) { p.pathAt = now() + 1500; p.r.way = ways::to(v.net, spot(where(p.r.ped)), spot(where(me()))); p.r.step = 0; p.r.legAt = 0; p.r.again = false; }
+    if (!p.r.way.empty()) { walks(p.r, speed); PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p.r.ped, TRUE); }
+}
+void dog(Visit& v, float seconds) {
+    using T = rules::Temper;
+    Pet& p = v.pet; const Ped m = me();
+    if (!p.dog || p.dead) return;
+    if (!exists(p.r.ped)) { if (!p.made) bringDog(v); return; }
+    if (ENTITY::IS_ENTITY_DEAD(p.r.ped)) { p.dead = true; logf("the dog is dead"); return; }
+    const Vector3 a = where(p.r.ped), b = where(m); const float d = apart(a, b);
+    const bool clear = ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(p.r.ped, m, FALSE, FALSE) || ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY(m, p.r.ped, FALSE, FALSE);   // close by it looks at legs only: either way counts
+    if (!p.awake) {
+        if (!v.inside && !v.trespass) return;
+        float up = clear && d < 9.f ? (d < 3.5f ? 2.f : .7f) : 0.f;
+        if (d < 14.f && vh::invoke<bool>(CAN_PED_HEAR, p.r.ped, m)) up += 1.f;
+        if (v.brokeAt && now() - v.brokeAt < 2000 && d < 25.f) up += 3.f;
+        p.knows = std::clamp(p.knows + (up > 0 ? up : -.1f) * seconds, 0.f, 1.f);
+        if (p.knows < 1.f) return;
+        p.awake = true; p.since = now(); logf("the dog noticed the player at %.1f m", d);
+        if (p.dog->is == T::Shy) getAway(v, p.r, false);
+        else if (p.dog->is != T::Kind) { bark(v); if (p.dog->is == T::Guards && g_set.messages) say(v.trespass ? "A guard dog!" : "The dog does not trust you. Better leave."); }
+        return;
+    }
+    if (p.dog->is != T::Guards && !p.scared && PED::IS_PED_SHOOTING(m)) { p.scared = true; logf("the dog runs from the shots"); getAway(v, p.r, false); }
+    if (p.dog->is == T::Shy || p.scared) { if (!p.r.way.empty()) { walks(p.r, 3.f); PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p.r.ped, TRUE); } return; }
+    if (p.dog->is == T::Barks) { if (now() >= p.barkAt && d < 25.f && p.barks < 25) bark(v); return; }
+    if (p.dog->is == T::Kind) { if (v.inside && now() - p.since < 40000 && d > 2.f) towards(v, 1.5f, clear); return; }
+    // A guard: a moment of barking first, longer for a visitor by day; then it comes, and it bites. Out of the home it lets go.
+    if (now() - p.since < (v.trespass ? 1300u : 6000u)) return;
+    if (!v.inside && toDoor(*v.k, b) > 5.f) { if (now() >= p.barkAt && d < 25.f) bark(v); p.r.way.clear(); return; }
+    if (p.biteTill) { if (now() < p.biteTill) return; p.biteTill = 0; p.pathAt = 0; vh::invoke<void>(CLEAR_AT_ONCE, p.r.ped, TRUE, TRUE); PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p.r.ped, TRUE); }
+    if (d < kBite + .25f && std::abs(a.z - b.z) < 1.5f && clear) {
+        if (now() < p.biteAt) return;
+        p.r.way.clear(); p.biteAt = now() + 1900; p.biteTill = now() + 700;
+        ENTITY::SET_ENTITY_HEADING(p.r.ped, std::atan2(-(b.x - a.x), b.y - a.y)); TASK::TASK_COMBAT_ANIMAL_CHARGE_PED(p.r.ped, m, 0, TRUE);
+        PED::APPLY_DAMAGE_TO_PED(m, kBiteHurts, 0, p.r.ped, FALSE, rules::kAnimal); AUDIO::PLAY_PAIN(m, 1, 0.f, FALSE, FALSE); logf("the dog bites, health %d", ENTITY::GET_ENTITY_HEALTH(m)); return;
+    }
+    if (clear && d < 3.3f && std::abs(a.z - b.z) < .9f && now() > p.leapAt && now() - p.nearerAt > 700 && now() >= p.biteAt) {   // it sees them, and something low is in the way: a leap
+        p.leapAt = now() + 3500; p.r.way.clear(); const float w = std::atan2(-(b.x - a.x), b.y - a.y), go_ = std::min(6.f, (d - .7f) / .55f);
+        vh::invoke<void>(CLEAR_AT_ONCE, p.r.ped, TRUE, TRUE); PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p.r.ped, TRUE); ENTITY::SET_ENTITY_HEADING(p.r.ped, w);
+        for (int i = 0; i < 3; ++i) { Vector3 u; u.x = -std::sin(w) * go_; u.y = std::cos(w) * go_; u.z = 3.f; ENTITY::SET_ENTITY_VELOCITY(p.r.ped, u); scriptWait(0); }
+        logf("the dog leaps from %.1f m", d); p.pathAt = now() + 600; return;
+    }
+    towards(v, 3.f, clear);
+}
 void broken(Visit& v) {  // the lock gave: broken open or picked?
     v.open = v.trespass = true;
     const bool ran = g_ranAt && now() - g_ranAt < 2500;                     // with the snap gun one stands still for longer than that
@@ -589,17 +675,18 @@ void scout(Visit& v) {  // standing still at the door
     if (toDoor(*v.k, where(me())) > 2.f || ENTITY::GET_ENTITY_SPEED(me()) > .3f) { v.atDoor = 0; return; }
     if (!v.atDoor) v.atDoor = now();
     if (now() - v.atDoor < 2500 || now() - v.began < 9000) return;          // the people need a moment to be there
-    if (v.people.empty() && now() - v.began < 25000 && !(g_away && isOut(*v.k, today(), CLOCK::GET_CLOCK_HOURS()))) return;   // somebody should be in: just after a save loads they can take a while
+    if (g_set.residents && v.people.empty() && now() - v.began < 25000 && !(g_away && isOut(*v.k, today(), CLOCK::GET_CLOCK_HOURS()))) return;   // somebody should be in: just after a save loads they can take a while
     v.scouted = true;
     const bool sleeping = std::all_of(v.people.begin(), v.people.end(), [](const Resident& r) { return asleep(r); });
     std::string t = v.people.empty() ? "No sound from inside." : sleeping ? "It is quiet. Somebody is home, asleep by the sound of it." : v.people.size() > 1 ? "More than one voice inside." : "Somebody is moving around inside.";
-    if (v.k->facts.alarm && g_set.alarms) t += " It has an alarm: the box is inside, by the door.";
+    if (v.k->facts.alarm && g_set.alarms) t += v.k->facts.silent ? " It has a silent alarm: the box is inside, by the door." : " It has an alarm: the box is inside, by the door.";
+    if (exists(v.pet.r.ped) && !v.pet.dead) { t += v.pet.dog->is == rules::Temper::Guards ? " A dog growls behind the door." : " There is a dog."; if (v.pet.dog->is != rules::Temper::Shy) TASK::TASK_BARK(v.pet.r.ped, me(), FALSE); }
     if (v.k->facts.pickOnly) t += " This door won't give: it takes a snap gun.";
     if (g_book.empty(v.k->home->name)) t += " You have been here not long ago.";
     say(t.c_str());
 }
 // The alarm box: the game's own key panel, on a wall near the door. Nobody made places for it, so the mod looks for a piece of wall when the home is there.
-bool wall(const Vector3& from, float a, float far_, Vector3& hit, Vector3& normal, Entity* thing = nullptr) {
+bool wall(const Vector3& from, float a, float far_, Vector3& hit, Vector3& normal, Entity* thing) {
     Vector3 to = from; to.x += std::cos(a) * far_; to.y += std::sin(a) * far_;
     const int test = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, 1 | 16 | 256, me(), 7);
     alignas(16) int struck = 0; alignas(16) Vector3 at, n; alignas(16) Entity what{};
@@ -607,6 +694,7 @@ bool wall(const Vector3& from, float a, float far_, Vector3& hit, Vector3& norma
     hit = at; normal = n; if (thing) *thing = what;
     return struck != 0;
 }
+bool wall(const Vector3& from, float a, float far_, Vector3& hit, Vector3& normal) { return wall(from, a, far_, hit, normal, nullptr); }
 constexpr int kBox = 1000;                                                  // whose button: that of the alarm box
 void takeButton(Visit& v) {
     if (v.button && vh::invoke<BOOL>(0xBF3072E0CFFAE89Eull, v.button)) vh::invoke<void>(0x00F6E2618E1D85F7ull, v.button);
@@ -714,6 +802,7 @@ void leave() {
     handsOff(*g_v); takeButton(*g_v); if (g_v->box.valid()) remove(g_v->box);
     int left = 0;
     for (Thing& t : g_v->things) if (!t.taken) { ++left; remove(t.prop); }
+    if (exists(g_v->pet.r.ped)) remove(g_v->pet.r.ped);
     if (g_v->taken) { g_book.done[g_v->k->home->name] = g_book.minutes; g_book.save(); }
     if (g_v->trespass) logf("left %s: %d taken, about $%d, %d left", g_v->k->home->name, g_v->taken, g_v->worth, left);
     g_v.reset();
@@ -737,7 +826,7 @@ void tick(float seconds) {
         const Known* best = nullptr; float bd = 35.f;
         for (const Known& k : g_homes) { const float d = inside == k.vi ? 0.f : std::min(apart(at, k.at[0], k.at[1], k.at[2]), toDoor(k, at)); if (d < bd) bd = d, best = &k; }
         if (!best) return;
-        g_v = std::make_unique<Visit>(); g_v->k = best; g_v->net = netOf(*best->home); g_v->alarm.there = best->facts.alarm;
+        g_v = std::make_unique<Visit>(); g_v->k = best; g_v->net = netOf(*best->home); g_v->alarm.there = best->facts.alarm; g_v->alarm.silent = best->facts.silent; g_v->pet.dog = g_set.dogs ? rules::dogOf(*best->home) : nullptr;
         g_v->wasLocked = g_vi.Locked && g_vi.Locked(best->vi) == 1;
         logf("near %s (kind %d, %s%s%s)", best->home->name, int(best->home->kind), g_v->wasLocked ? "locked" : "open", best->facts.pickOnly ? ", snap gun only" : "", best->facts.alarm ? ", alarm" : "");
     }
@@ -772,10 +861,11 @@ void tick(float seconds) {
         else if ((r.is == C::Fights && r.nerve < .4f) || (r.is == C::Hides && !r.calls && r.nerve > .5f)) turnTo(r, C::Flees, "it is serious now");
     }
     for (size_t i = 0; i < v.people.size(); ++i) resident(v, v.people[i], seconds);
+    dog(v, seconds);
     if (v.alarm.there && g_set.alarms) { hangBox(v); cutAlarm(v); }
     if (v.alarm.on) {
-        if (!v.beeped) { v.beeped = true; v.sound.loop(L"beep.wav", at, 14.f, g_set.volume * .5f); if (g_set.messages) say("The alarm box by the door is beeping. Switch it off, or be quick."); }
-        if (v.alarm.tick(seconds)) police(v, 2, "the alarm");
+        if (!v.beeped) { v.beeped = true; if (!v.alarm.silent) v.sound.loop(L"beep.wav", at, 14.f, g_set.volume * .5f); if (g_set.messages) say(v.alarm.silent ? "A light blinks on the alarm box by the door: a silent alarm. Switch it off, or be quick." : "The alarm box by the door is beeping. Switch it off, or be quick."); }
+        if (v.alarm.tick(seconds)) police(v, 2, v.alarm.silent ? "the silent alarm" : "the alarm", 0, v.alarm.silent);
         if (v.alarm.loud() && !v.loud) {
             v.loud = true; v.loudAt = now(); v.sound.loop(L"siren.wav", where(v.k), 70.f, g_set.volume); if (g_set.messages) say("The alarm goes off.");
             loud(v, rules::Noise::AlarmLoud);
@@ -809,12 +899,12 @@ void script() {
         const uint64_t real = GetTickCount64(), passed = std::min<uint64_t>(1000, real - last); last = g_beat = real;
         const uint64_t t = g_clock += passed; const float seconds = float(passed) / 1000.f;
         const Ped m = me();
-        if (!exists(m)) { if (++gone == 20) { if (g_v) { for (Thing& o : g_v->things) remove(o.prop); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); } g_v.reset(); g_police = {}; } continue; }
+        if (!exists(m)) { if (++gone == 20) { if (g_v) { for (Thing& o : g_v->things) remove(o.prop); if (exists(g_v->pet.r.ped)) remove(g_v->pet.r.ped); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); } g_v.reset(); g_police = {}; } continue; }
         gone = 0;
         place = where(m);
         if (real - before > 1500) g_resumed = now();
         if (g_resumed && now() - g_resumed < 20000 && apart(place, stood) > 40.f) {   // somewhere else at once, just after the menu: a save was loaded, none of it happened
-            if (g_v) { for (Thing& o : g_v->things) remove(o.prop); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); }
+            if (g_v) { for (Thing& o : g_v->things) remove(o.prop); if (exists(g_v->pet.r.ped)) remove(g_v->pet.r.ped); g_v->button = 0; if (g_v->box.valid()) remove(g_v->box); }
             g_v.reset(); g_police = {}; g_ranAt = g_resumed = 0; logf("a save was loaded"); continue;
         }
         if (ENTITY::IS_ENTITY_DEAD(m)) { leave(); g_police = {}; continue; }

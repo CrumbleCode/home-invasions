@@ -4,9 +4,11 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 #include "homes.h"
 #include "squats.h"
+#include "dogs.h"
 
 namespace rules {
 
@@ -46,10 +48,10 @@ struct KindRules {
 };
 inline const KindRules& of(Kind k) {
     static const KindRules t[] = {
-        /* Plain  */ {2, 4, 550, .04f, .06f, .00f, {{LooseCash, 15}, {CashClip, 17}, {CashEnvelope, 15}, {Bills, 14}, {CashRoll, 10}, {FatClip, 5}, {FatEnvelope, 6}, {Jewels, 12}, {Vape, 2}, {Weed, 2}, {Pills, 2}}},
-        /* Rich   */ {4, 7, 1700, .65f, .08f, 1.00f, {{CashEnvelope, 8}, {Bills, 10}, {FatClip, 11}, {FatEnvelope, 14}, {FatRoll, 9}, {Jewels, 42}, {Coke, 4}, {Pills, 2}}},
-        /* Shady  */ {3, 6, 1300, .30f, .20f, .35f, {{CashClip, 8}, {Bills, 10}, {CashRoll, 10}, {FatRoll, 12}, {CashPile, 14}, {Pills, 8}, {Ecstasy, 6}, {Coke, 6}, {Weed, 10}, {Acid, 6}, {Lean, 6}, {Vape, 4}}},
-        /* Remote */ {2, 4, 480, .00f, .28f, .00f, {{LooseCash, 20}, {CashClip, 18}, {CashEnvelope, 12}, {Bills, 9}, {Weed, 14}, {Shrooms, 8}, {Crystal, 5}, {Lean, 5}, {Steroids, 4}, {Vape, 3}, {Jewels, 2}}},
+        /* Plain  */ {2, 4, 550, .14f, .06f, .00f, {{LooseCash, 15}, {CashClip, 17}, {CashEnvelope, 15}, {Bills, 14}, {CashRoll, 10}, {FatClip, 5}, {FatEnvelope, 6}, {Jewels, 12}, {Vape, 2}, {Weed, 2}, {Pills, 2}}},
+        /* Rich   */ {4, 7, 1700, .85f, .08f, 1.00f, {{CashEnvelope, 8}, {Bills, 10}, {FatClip, 11}, {FatEnvelope, 14}, {FatRoll, 9}, {Jewels, 42}, {Coke, 4}, {Pills, 2}}},
+        /* Shady  */ {3, 6, 1300, .45f, .20f, .35f, {{CashClip, 8}, {Bills, 10}, {CashRoll, 10}, {FatRoll, 12}, {CashPile, 14}, {Pills, 8}, {Ecstasy, 6}, {Coke, 6}, {Weed, 10}, {Acid, 6}, {Lean, 6}, {Vape, 4}}},
+        /* Remote */ {2, 4, 480, .05f, .28f, .00f, {{LooseCash, 20}, {CashClip, 18}, {CashEnvelope, 12}, {Bills, 9}, {Weed, 14}, {Shrooms, 8}, {Crystal, 5}, {Lean, 5}, {Steroids, 4}, {Vape, 3}, {Jewels, 2}}},
         /* Squat  */ {2, 4, 650, .00f, .15f, .00f, {{Crystal, 20}, {Weed, 16}, {Pills, 14}, {Lean, 12}, {Acid, 6}, {LooseCash, 24}, {CashClip, 8}}},
     };
     return t[int(k)];
@@ -80,8 +82,35 @@ inline std::vector<int> stock(Kind k, Dice& d) {
 inline int worthOf(const std::vector<int>& things) { int w = 0; for (int i : things) w += kItem[i].worth; return w; }
 
 // ---- What a home is, always the same.
-struct Facts { bool alarm, pickOnly; };
-inline Facts facts(const Home& h) { Dice d{hashOf(h.name)}; const KindRules& r = of(h.kind); Facts f; f.alarm = d.chance(r.alarm); f.pickOnly = d.chance(r.pickOnly); return f; }
+struct Facts { bool alarm, pickOnly, silent; };                             // silent: the alarm makes no noise and only warns the police
+inline Facts facts(const Home& h) { Dice d{hashOf(h.name)}; const KindRules& r = of(h.kind); Facts f; f.alarm = d.chance(r.alarm); f.pickOnly = d.chance(r.pickOnly);
+    f.silent = f.alarm && d.chance(h.kind == Kind::Rich ? .35f : h.kind == Kind::Shady ? .15f : .10f); return f; }
+
+// ---- Dogs: where there is a bed or a bowl for one, and a guard dog in some other homes. Always the same dog, with a character of its own.
+enum class Temper { Guards, Barks, Shy, Kind };                             // attacks who comes in; makes a noise and wakes everybody; runs from you; does not mind you
+struct Dog { const char* model; const char* breed; Temper is; };
+inline const Dog kDogs[] = {
+    {"crm_dog_rottweiler_m_00", "Rottweiler", Temper::Guards}, {"crm_dog_pinscherdoberman_m_00", "Doberman", Temper::Guards},
+    {"crm_dog_shepherdgerman_m_00", "Shepherd", Temper::Guards}, {"crm_dog_terrierbullpitamerican_m_00", "pit bull", Temper::Guards},
+    {"crm_dog_chihuahua_m_00", "Chihuahua", Temper::Barks}, {"crm_dog_terrieryorkshire_f_00", "Yorkshire terrier", Temper::Barks},
+    {"crm_dog_dachshund_m_00", "dachshund", Temper::Barks}, {"crm_dog_boxer_m_00", "boxer", Temper::Barks}, {"crm_dog_foxhoundamerican_m_00", "foxhound", Temper::Barks},
+    {"crm_dog_collieborder_f_00", "collie", Temper::Shy}, {"crm_dog_maltese_f_00", "Maltese", Temper::Shy},
+    {"crm_dog_retrieverlabrador_m_00", "Labrador", Temper::Kind}, {"crm_dog_bulldogfrench_m_00", "French bulldog", Temper::Kind}, {"crm_dog_poodlestandard_f_00", "poodle", Temper::Kind}};
+inline const DogPlace* dogPlace(const Home& h) { for (const DogPlace& p : kDogPlaces) if (!std::strcmp(p.name, h.name)) return &p; return nullptr; }
+inline const Dog* dogOf(const Home& h) {                                    // null: no dog
+    Dice d{hashOf(h.name) ^ 0x5851F42D4C957F2Dull}; const bool guarded = d.chance(h.kind == Kind::Shady ? .25f : h.kind == Kind::Rich ? .20f : h.kind == Kind::Remote ? .10f : 0.f);
+    if (!guarded && !dogPlace(h)) return nullptr;
+    const float a = d.roll(), guards = guarded ? 1.f : h.kind == Kind::Shady ? .60f : h.kind == Kind::Remote ? .40f : .20f, rest = (1.f - guards) / 3.f;
+    const Temper t = a < guards ? Temper::Guards : a < guards + rest * 1.4f ? Temper::Barks : a < guards + rest * 2.1f ? Temper::Shy : Temper::Kind;
+    int n = 0; for (const Dog& g : kDogs) n += g.is == t;
+    int at = d.between(0, n - 1); for (const Dog& g : kDogs) if (g.is == t && !at--) return &g;
+    return nullptr;
+}
+
+struct DogSpot { bool there = false; float x = 0, y = 0, z = 0; };
+inline DogSpot dogSpot(const Home& h) { if (const DogPlace* p = dogPlace(h)) return {true, p->x, p->y, p->z}; return {}; }
+constexpr uint32_t joaat(const char* s) { uint32_t h = 0; for (; *s; ++s) { h += uint8_t(*s); h += h << 10; h ^= h >> 6; } h += h << 3; h ^= h >> 11; return h + (h << 15); }
+constexpr uint32_t kAnimal = joaat("weapon_animal");
 
 // ---- When nobody is home: every home its own rhythm, the same for everybody, so that watching a home pays. day counts on from any start.
 struct Rhythm { bool work; int leaves, back, freeDay; int outOn; int outFrom, outTo; int tripEvery, tripAt, tripDays; };
@@ -153,9 +182,9 @@ inline float notice(float now, const Senses& s, float seconds) {
     if (s.hears) up += s.asleep ? .25f : .6f;
     return std::clamp(now + (up > 0 ? up : -.08f) * seconds, 0.f, 1.f);
 }
-enum class Noise { DoorBroken, Shot, AlarmLoud };
+enum class Noise { DoorBroken, Shot, AlarmLoud, Bark };
 inline float wake(Noise n, float metres) {                      // how much of a loud noise reaches somebody, asleep or not
-    const float reach = n == Noise::DoorBroken ? 18.f : n == Noise::Shot ? 60.f : 45.f;
+    const float reach = n == Noise::DoorBroken ? 18.f : n == Noise::Shot ? 60.f : n == Noise::Bark ? 16.f : 45.f;
     return metres >= reach ? 0.f : std::min(1.f, 1.3f * (1.f - metres / reach));
 }
 
@@ -173,11 +202,11 @@ inline float strangerFor(Kind k) { return k == Kind::Squat ? 3.5f : kStranger; }
 constexpr float kDial = 20.f;                 // seconds with the phone before the police know; a threat or a blow stops it
 constexpr float kPoliceAfterCall = 25.f;      // and before they are sent
 struct Alarm {
-    bool there = false, on = false, called = false;
+    bool there = false, on = false, called = false, silent = false;       // silent: no noise, only the call
     float t = 0;
     static constexpr float kSilent = 12.f, kCalls = 40.f;   // the box beeps; then it is loud; then the police know
     static constexpr float kCut = 5.f, kCutLoud = 8.f;      // seconds at the box to switch it off
-    bool loud() const { return on && t >= kSilent; }
+    bool loud() const { return on && !silent && t >= kSilent; }
     float cut() const { return loud() ? kCutLoud : kCut; }
     void opened() { if (there) on = true; }
     bool tick(float seconds) {                // true once: the police know
