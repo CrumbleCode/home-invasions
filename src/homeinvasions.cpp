@@ -205,7 +205,7 @@ bool findHomes() {
 struct Resident {
     bool calls = false, dead = false, settled = false, shaken = false, seen = false; float nerve = 0, gunpoint = 0; uint64_t patience = 0, shoutAt = 0;
     Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false, onTheSpot = false;
-    float dialled = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
+    float dialled = 0; bool out = false; uint64_t downAt = 0, downLog = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
     float held = 0; uint64_t logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
     uint64_t fightsFrom = 0, chaseAt = 0, chasing = 0, nearerAt = 0, roundUntil = 0; float nearest = 0; ways::At goal;   // with bare hands: when to come after the player again, since when, and when to go round what is in the way
     std::vector<ways::At> way; size_t step = 0; uint64_t legAt = 0, closerAt = 0; float closest = 0; bool leaving = false, again = false;   // the way they go, and if it is out of the home
@@ -440,6 +440,19 @@ void police(Visit& v, int stars, const char* why, float later = 0, bool untold =
 void resident(Visit& v, Resident& r, float seconds) {
     using C = rules::Character;
     if (!exists(r.ped) || ENTITY::IS_ENTITY_DEAD(r.ped)) { if (r.onPhone) callStopped(v, r); return; }   // and somebody else may call
+    // Knocked out is out, for the rest of the visit: any task given to them now would put them back on their feet.
+    const bool falls = PED::IS_PED_RAGDOLL(r.ped), beaten = PED::WAS_PED_KNOCKED_OUT(r.ped);
+    if (!falls) r.downAt = 0; else if (!r.downAt) r.downAt = now();
+    if (beaten && r.onPhone && !falls) { hangUp(r); r.dialled = 0; if (g_set.messages) say("You stopped the call."); }
+    if (!r.out && (beaten || (r.downAt && now() - r.downAt > 3500))) {
+        r.out = true; logf("resident is out cold (knocked out %d, down for %.1f s)", beaten, r.downAt ? float(now() - r.downAt) / 1000.f : 0.f);
+        r.calls = false; r.way.clear(); r.findsOut = 0; if (!r.acted) { r.acted = true; g_v->ours.take(g_v->k->vi); }
+    }
+    if (r.out) { if (g_set.debug && now() - r.downLog > 4000) { r.downLog = now(); logf("  sense: out cold, ragdoll %d, knocked out %d, gets up %d", falls, beaten, TASK::IS_PED_GETTING_UP(r.ped)); } return; }
+    if (falls) {                                                            // on the floor for now: hands off, or they stand up at once
+        if (r.onPhone) { logf("call stopped at %.1f s", r.dialled); hangUp(r); r.dialled = 0; quiet(v); if (g_set.messages) say("You stopped the call."); if (r.nerve < rules::kBrave) r.calls = false; }
+        r.startCall = std::max<uint64_t>(r.startCall, now() + 12000); return;
+    }
     const Ped m = me();
     const float d = apart(where(r.ped), where(m));
     if (v.trespass && (PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped) || (r.onPhone && aimedPast(r.ped))) && !PED::IS_PED_IN_COMBAT(r.ped, m) && !(r.acted && r.is == C::Fights && r.nerve >= rules::kBrave)) {
@@ -449,6 +462,7 @@ void resident(Visit& v, Resident& r, float seconds) {
         r.dialled = 0; r.knows = 1; r.since = 0; stay(r); r.settled = true;
         if (r.acted && (r.is == C::Fights || r.is == C::Blusters)) turnTo(r, r.nerve < .7f ? C::GivesUp : C::Fights, r.nerve < .7f ? "at gunpoint" : "and the gun does not stop them");
         r.held += seconds;
+        if (r.calls && r.held > 2.f && r.nerve < rules::kBrave) { r.calls = false; logf("resident will not call any more: threatened"); }   // the brave ones try once more
         if (v.chest.placed && v.chest.is == rules::Chest::Safe && !v.chest.key && !v.chest.open && d < 6.f && r.held > rules::kGivesKey) {
             v.chest.key = true; logf("the key of the safe, after %.1f s", r.held); if (g_set.messages) say(v.chest.code ? ("They tell you the code of the safe: " + codeOf(*v.k) + ".").c_str() : "They give you the key of the safe.");
         }
@@ -559,7 +573,7 @@ void resident(Visit& v, Resident& r, float seconds) {
     }
     if (stopped(r)) {
         if (r.onPhone) { logf("call stopped at %.1f s", r.dialled); callStopped(v, r); }
-        r.dialled = 0; r.startCall = now() + 12000;
+        r.dialled = 0; r.startCall = now() + 12000; if (r.nerve < rules::kBrave) r.calls = false;
         return;
     }
     if (!r.onPhone) {
@@ -1085,7 +1099,7 @@ void tick(float seconds) {
     }
     const bool shot = PED::IS_PED_SHOOTING(me()); bool died = false;
     for (Resident& r : v.people) if (!r.dead && exists(r.ped) && ENTITY::IS_ENTITY_DEAD(r.ped)) r.dead = died = true;
-    if (v.trespass && (shot || died)) for (Resident& r : v.people) if (r.acted && !r.dead && !r.shaken && !r.onPhone && exists(r.ped)) {   // now it is serious: some lose their nerve, some cannot stay where they are
+    if (v.trespass && (shot || died)) for (Resident& r : v.people) if (r.acted && !r.dead && !r.out && !r.shaken && !r.onPhone && exists(r.ped)) {   // now it is serious: some lose their nerve, some cannot stay where they are
         using C = rules::Character; r.shaken = true;
         if (r.is == C::Blusters) turnTo(r, r.nerve < .75f ? C::Flees : C::Fights, "it is serious now");
         else if ((r.is == C::Fights && r.nerve < .4f) || (r.is == C::Hides && !r.calls && r.nerve > .5f)) turnTo(r, C::Flees, "it is serious now");
