@@ -25,7 +25,7 @@
 #include "ways.h"
 
 namespace {
-constexpr const char* kVersion = "0.5.0";
+constexpr const char* kVersion = "0.6.0";
 
 // ---- Calls that the SDK's list does not have, or names otherwise. Tried in game on 2026-12-26.
 constexpr uint64_t CAN_PED_SEE = 0x421D6E6469061F64ull, CAN_PED_HEAR = 0x5C4FE9FEF1561534ull;  // (who, whom)

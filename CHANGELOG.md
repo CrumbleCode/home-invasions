@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.6.0
 
 - Knows the homes that VI Interiors furnished anew in 0.7.1-win.17: loot, dogs and ways out are where they belong there. It still works with older versions.
 - Safes stand in a bedroom or study now wherever there is room. In most homes that rule did nothing.
