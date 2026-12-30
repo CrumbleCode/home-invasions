@@ -216,7 +216,7 @@ bool findHomes() {
         if (k.facts.pickOnly && g_lockAs && g_vi.Api() >= 3) picks += g_lockAs(i, 2);
         g_homes.push_back(k);
     }
-    logf("VI Interiors api %d: %zu homes known, %d of them as in win.15, %d for the snap gun only%s", g_vi.Api(), g_homes.size(), later, picks, g_lockAs ? "" : " (this version has no such lock)");
+    logf("VI Interiors api %d: %zu homes known, %d of them on a list, %d for the snap gun only%s", g_vi.Api(), g_homes.size(), later, picks, g_lockAs ? "" : " (this version has no such lock)");
     return !g_homes.empty();
 }
 
@@ -528,7 +528,8 @@ void resident(Visit& v, Resident& r, float seconds) {
     // Somebody asleep does not see a gun. The game would have them jump up at once: its events are kept from them, until a gun close by has been on them for a moment.
     const bool dozes = !r.acted && asleep(r);
     if (dozes != r.dozes) { r.dozes = dozes; if (!r.acted) PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, dozes); }
-    if (dozes && v.trespass && d < 3.f && PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped) && (r.stirs += seconds) > 2.5f) { r.knows = rules::kUneasy; logf("resident wakes with a gun on them"); return; }
+    if (dozes && v.trespass) v.ours.take(v.k->vi);                          // VI Interiors puts whoever is aimed at beside the bed in one jump: from now on they are ours
+    if (dozes && v.trespass && d < 3.f && PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped) && (r.stirs += seconds) > 2.5f) { r.knows = rules::kUneasy; logf("resident wakes with a gun on them"); PED::SET_PED_SHOULD_PLAY_NORMAL_SCENARIO_EXIT(r.ped); TASK::TASK_HANDS_UP(r.ped, 12000, m, -1, 0); return; }   // out of bed the way the game has it, then the hands up
     if (!dozes && v.trespass && (PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped) || (r.onPhone && aimedPast(r.ped))) && !PED::IS_PED_IN_COMBAT(r.ped, m) && !(r.acted && r.is == C::Fights && r.nerve >= rules::kBrave)) {
         // At gunpoint the game takes over: hands up, and it offers to rob them. Hands off until the gun is away.
         if (now() > r.heldUntil) logf("resident held up%s", r.onPhone ? ", the call is stopped" : "");
