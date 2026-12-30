@@ -204,7 +204,7 @@ bool findHomes() {
 
 // ---- One home at a time: the one the player is at.
 struct Resident {
-    bool calls = false, dead = false, settled = false, shaken = false, seen = false; float nerve = 0, gunpoint = 0; uint64_t patience = 0, shoutAt = 0;
+    bool dozes = false; float stirs = 0; bool calls = false, dead = false, settled = false, shaken = false, seen = false; float nerve = 0, gunpoint = 0; uint64_t patience = 0, shoutAt = 0;
     Ped ped; rules::Character is; float knows = 0; bool acted = false, onPhone = false, told = false, uneasy = false, onTheSpot = false;
     float dialled = 0; bool out = false; int health = 0; uint64_t landsAt = 0, swingAt = 0, swingTill = 0; int playerHealth = 0; uint64_t idleFrom = 0, drawAt = 0, againAt = 0, downAt = 0, downLog = 0; uint64_t since = 0, startCall = 0, speaks = 0, phoneAt = 0; int dropped = 0;
     float held = 0; uint64_t logged = 0, findsOut = 0, drawUntil = 0, heldUntil = 0;
@@ -404,7 +404,7 @@ void turnTo(Resident& r, rules::Character c, const char* why) {             // s
     r.is = c; r.since = std::max<uint64_t>(1, now() - 1000); r.way.clear(); r.settled = r.leaving = false; r.gunpoint = 0; r.chasing = r.fightsFrom = 0; r.onTheSpot = false;
     PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, FALSE);
 }
-void act(Resident& r) {
+void act(Resident& r) { if (r.dozes) { r.dozes = false; PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, FALSE); }
     using C = rules::Character;
     r.acted = true; g_v->ours.take(g_v->k->vi);
     static const char* const names[] = {"flees", "hides", "gives up", "fights", "is armed", "shouts"};
@@ -507,7 +507,11 @@ void resident(Visit& v, Resident& r, float seconds) {
     }
     const Ped m = me();
     const float d = apart(where(r.ped), where(m));
-    if (v.trespass && (PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped) || (r.onPhone && aimedPast(r.ped))) && !PED::IS_PED_IN_COMBAT(r.ped, m) && !(r.acted && r.is == C::Fights && r.nerve >= rules::kBrave)) {
+    // Somebody asleep does not see a gun. The game would have them jump up at once: its events are kept from them, until a gun close by has been on them for a moment.
+    const bool dozes = !r.acted && asleep(r);
+    if (dozes != r.dozes) { r.dozes = dozes; if (!r.acted) PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(r.ped, dozes); }
+    if (dozes && v.trespass && d < 3.f && PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped) && (r.stirs += seconds) > 2.5f) { r.knows = rules::kUneasy; logf("resident wakes with a gun on them"); return; }
+    if (!dozes && v.trespass && (PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY(0, r.ped) || (r.onPhone && aimedPast(r.ped))) && !PED::IS_PED_IN_COMBAT(r.ped, m) && !(r.acted && r.is == C::Fights && r.nerve >= rules::kBrave)) {
         // At gunpoint the game takes over: hands up, and it offers to rob them. Hands off until the gun is away.
         if (now() > r.heldUntil) logf("resident held up%s", r.onPhone ? ", the call is stopped" : "");
         if (r.onPhone) { vh::invoke<void>(CLEAR_AT_ONCE, r.ped, TRUE, TRUE); callStopped(v, r); }
