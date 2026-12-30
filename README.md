@@ -55,6 +55,7 @@ The easiest way is the button at the top: [aVIary](https://aviary.at), a mod man
 | `nobody_home` | at times nobody is in | 1 |
 | `dogs` | some homes have a dog | 1 |
 | `safes` | some homes have a safe or a strongbox | 1 |
+| `door_icons` | the doors that VI Interiors puts on the map stay there (needs a version of VI Interiors that can hide them) | 0 |
 | `empty_for_minutes` | minutes of play before there is something again | 336 |
 
 ## Not in it yet

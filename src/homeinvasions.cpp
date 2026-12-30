@@ -87,11 +87,11 @@ struct Sound {
     ~Sound() { stop(); }
 };
 
-struct Settings { bool messages = true, alarms = true, police = true, residents = true, nobodyHome = true, dogs = true, safes = true; int emptyFor = 336; bool debug = false; int everybody = -1, calling = -1; float volume = .5f; int chest = -1; unsigned hands = 0; } g_set;  // minutes of play: a week in the game
+struct Settings { bool messages = true, alarms = true, police = true, residents = true, nobodyHome = true, dogs = true, safes = true; int emptyFor = 336; bool debug = false; int everybody = -1, calling = -1; float volume = .5f; int chest = -1; unsigned hands = 0; bool doorIcons = false; } g_set;  // minutes of play: a week in the game
 void loadSettings() {
     const std::wstring f = g_dir + L"\\HomeInvasions.ini";
     auto on = [&](const wchar_t* k, int d) { return int(GetPrivateProfileIntW(L"HomeInvasions", k, d, f.c_str())); };
-    g_set = {on(L"messages", 1) != 0, on(L"alarms", 1) != 0, on(L"police", 1) != 0, on(L"residents", 1) != 0, on(L"nobody_home", 1) != 0, on(L"dogs", 1) != 0, on(L"safes", 1) != 0, std::max(0, on(L"empty_for_minutes", 336)), on(L"debug", 0) != 0, on(L"everybody", -1), on(L"everybody_calls", -1), float(std::clamp(on(L"alarm_volume", 50), 0, 100)) / 100.f, on(L"chest", -1), unsigned(on(L"hands", 0))};
+    g_set = {on(L"messages", 1) != 0, on(L"alarms", 1) != 0, on(L"police", 1) != 0, on(L"residents", 1) != 0, on(L"nobody_home", 1) != 0, on(L"dogs", 1) != 0, on(L"safes", 1) != 0, std::max(0, on(L"empty_for_minutes", 336)), on(L"debug", 0) != 0, on(L"everybody", -1), on(L"everybody_calls", -1), float(std::clamp(on(L"alarm_volume", 50), 0, 100)) / 100.f, on(L"chest", -1), unsigned(on(L"hands", 0)), on(L"door_icons", 0) != 0};
 }
 
 // ---- The game
@@ -171,6 +171,10 @@ bool findHomes() {
     g_lockAs = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorLockAs"));
     if (g_vi.Api() >= 4) g_away = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorPeopleAway"));
     if (g_vi.Api() >= 5) g_yours = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorPeopleYours"));
+    // The doors that VI Interiors puts on the map give away which homes can be entered: off, unless the player wants them. Its own settings stay as they are.
+    if (!g_set.doorIcons)
+        if (const auto icons = reinterpret_cast<LockAsFn>(GetProcAddress(GetModuleHandleW(L"addon-packs.asi"), "ViInteriorMarkers"))) logf("the doors of VI Interiors on the map: off (%d)", icons(0, 0));
+        else logf("the doors of VI Interiors stay on the map: this version of it cannot take them off");
     std::map<std::string, const Home*> by;
     for (const Home& h : kHomes) by[h.name] = &h;
     int picks = 0, later = 0;

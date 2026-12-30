@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- **Somebody asleep stays asleep when you point a gun at them.** They used to jump up at once. Keep it on them from close by for a moment to wake them.
+- The doors that VI Interiors puts on the map are hidden, so you find out for yourself where you can get in. `door_icons=1` in the settings brings them back. Needs a version of VI Interiors that can hide them.
+
 ## 0.5.0
 
 - **Dogs.** In about one home in four there is a dog, always the same one, and each has a character. A guard dog barks, comes at you and bites. Others only bark, which wakes the people, or run from you, or walk along and do not mind you at all. By day, in an open home, a guard dog gives you a few seconds to leave. Listen at the door first: you hear if there is one.
