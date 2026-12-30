@@ -2,6 +2,8 @@
 
 ## Next
 
+- Knows the homes that VI Interiors furnished anew in 0.7.1-win.17: loot, dogs and ways out are where they belong there. It still works with older versions.
+- Safes really keep to bedrooms and studies now, and out of kitchens and bathrooms. In most homes that rule did nothing.
 - **Somebody asleep stays asleep when you point a gun at them.** They used to jump up at once. Keep it on them from close by for a moment to wake them.
 - The doors that VI Interiors puts on the map are hidden, so you find out for yourself where you can get in. `door_icons=1` in the settings brings them back. Needs a version of VI Interiors that can hide them.
 

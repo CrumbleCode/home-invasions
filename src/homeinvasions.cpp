@@ -19,6 +19,7 @@
 #include "vi_interiors.h"
 #include "places.h"
 #include "rooms.h"
+#include "recipes.h"
 #include "rules.h"
 #include "start.h"
 #include "ways.h"
@@ -155,6 +156,19 @@ ViInteriors g_vi{};
 using LockAsFn = int(WINAPI*)(int, int);
 LockAsFn g_yours = nullptr;                       // Api 5: the people of a home are left to this mod while it is 1
 LockAsFn g_lockAs = nullptr, g_away = nullptr;   // g_away: a later VI Interiors; the people of a home are not brought in while it is 1
+bool as15(const char* home) {                    // is it still furnished as in VI Interiors 0.7.1-win.15 and win.16? The size of its file tells: every version has another
+    wchar_t dll[MAX_PATH] = L"", exe[MAX_PATH] = L""; GetModuleFileNameW(GetModuleHandleW(L"addon-packs.asi"), dll, MAX_PATH); GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    auto folder = [](std::wstring s) { return s.substr(0, s.find_last_of(L"\\/")); };
+    const std::wstring name(home, home + strlen(home));
+    for (const std::wstring& f : {folder(dll), folder(exe) + L"\\mods", folder(exe) + L"\\plugins", g_dir}) {
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if (!GetFileAttributesExW((f + L"\\addon-packs\\recipes\\" + name + L".recipe").c_str(), GetFileExInfoStandard, &a)) continue;
+        const long long size = (long long(a.nFileSizeHigh) << 32) | a.nFileSizeLow;
+        for (const Recipe& o : kRecipes15) if (o.size == size && !strcmp(o.name, home)) return true;
+        return false;
+    }
+    return false;                                 // no such file: as the newest version
+}
 std::string peopleFile(const char* home) {  // who lives there and the net of places they walk over: the player's own copy
     wchar_t dll[MAX_PATH] = L"", exe[MAX_PATH] = L""; GetModuleFileNameW(GetModuleHandleW(L"addon-packs.asi"), dll, MAX_PATH); GetModuleFileNameW(nullptr, exe, MAX_PATH);
     auto folder = [](std::wstring s) { return s.substr(0, s.find_last_of(L"\\/")); };
@@ -185,7 +199,7 @@ bool findHomes() {
         if (h == by.end()) continue;
         Known k{i, h->second, nullptr, {}, rules::facts(*h->second), {}};
         if (!g_vi.Place(i, k.at)) continue;
-        const std::string made = std::string(name) + "/15";                   // as VI Interiors furnished it anew in 0.7.1-win.15: from then on the file of its people has the ways out
+        const std::string made = std::string(name) + (as15(name) ? "/15" : "/17");                   // as VI Interiors furnished it anew in 0.7.1-win.15: and once more in win.17; from win.15 on the file of its people has the ways out
         for (const Places& p : kPlacesOf) if (made == p.name && peopleFile(name).find("\"exits\"") != std::string::npos) k.places = &p;
         if (k.places) { ++later; for (const Door& o : kDoors) if (made == o.name) k.doors.push_back(&o); for (const Home& s : kSquats) if (!strcmp(s.name, name)) k.home = &s, k.facts = rules::facts(s); }
         else for (const std::string& as : {std::string(name), std::string(name) + "/2"}) {   // a home that VI Interiors has turned round has two entries: the one whose door is nearest to its place inside
@@ -683,7 +697,7 @@ bool bringDog(Visit& v) {                                                   // n
     Pet& p = v.pet;
     if (v.net.empty() || now() - v.began < 2500 || now() < p.tryAt) return false;
     p.tryAt = now() + 1500;
-    rules::Dice d{rules::hashOf(v.k->home->name) ^ 0x2545F4914F6CDD1Dull}; const rules::DogSpot at = rules::dogSpot(*v.k->home);
+    rules::Dice d{rules::hashOf(v.k->home->name) ^ 0x2545F4914F6CDD1Dull}; const rules::DogSpot at = rules::dogSpot(*v.k->home, strstr(v.k->places->name, "/17") != nullptr);
     const ways::At *best = nullptr, *in = nullptr; float bd = 1e9f, nd = 9.f;
     const bool guards = p.dog->is == rules::Temper::Guards; const Door* front = v.k->doors.empty() ? nullptr : v.k->doors[0];
     if (guards && front) for (const ways::At& a : v.net.at) if (const float o = std::hypot(a.x - front->x, a.y - front->y); o < nd && std::abs(a.z - 1.f - front->z) < 1.f) nd = o, in = &a;   // just inside the front door
@@ -927,7 +941,8 @@ bool fits(Visit& v, const Place& p, float w, float deep, float high) {      // f
 }
 constexpr float kStandWide = .625f, kStandDeep = .52f, kStandHigh = .6f;      // prop_am_drawers_unit_01a, the bedside drawers these homes have anyway: what a safe stands on
 int roomOf(const Visit& v, const ways::At& a) {                            // 1 a room with a bed, wardrobe or desk, -1 a bathroom or kitchen, 0 another: what one sees from there, over the furniture
-    const Signs* of = nullptr; for (const Signs& o : kSignsOf) if (!strcmp(o.name, v.k->places->name)) { of = &o; break; }
+    const Signs* of = nullptr; const std::string as = strchr(v.k->places->name, '/') ? v.k->places->name : std::string(v.k->places->name) + "/15";
+    for (const Signs& o : kSignsOf) if (as == o.name) { of = &o; break; }
     if (!of) return 0;
     float good = 99.f, bad = 99.f; Vector3 from = where(me()), h, n; from.x = a.x; from.y = a.y; from.z = a.z + .75f;
     for (int i = 0; i < of->count; ++i) {

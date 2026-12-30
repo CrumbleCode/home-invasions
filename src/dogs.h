@@ -34,4 +34,6 @@ inline const DogPlace kDogPlaces[] = {
     {"int_home_tw4_30_04_house", -6692.72f, -72.61f, 8.98f},
     {"int_home_tw7_08_fishhouse", -5191.63f, -3227.96f, 5.71f},
     {"int_home_tw7_19_01", -4858.46f, -3339.54f, 3.06f},
+    {"int_home_tw10_07c_11/17", -6289.82f, 4486.26f, 10.76f},
+    {"int_home_ky_37_trailer11b/17", -2316.20f, -5619.67f, 3.79f},
 };

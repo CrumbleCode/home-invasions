@@ -1,6 +1,7 @@
 // The rules of Home Invasions, without the game: what is in a home, who lives there, what they notice, when police come.
 // tests/sim.cpp plays them by the thousand. What things are worth was read from the game.
 #pragma once
+#include <string>
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
@@ -128,7 +129,8 @@ inline const Dog* dogOf(const Home& h) {                                    // n
 }
 
 struct DogSpot { bool there = false; float x = 0, y = 0, z = 0; };
-inline DogSpot dogSpot(const Home& h) { if (const DogPlace* p = dogPlace(h)) return {true, p->x, p->y, p->z}; return {}; }
+inline DogSpot dogSpot(const Home& h, bool newest = false) { if (newest) for (const DogPlace& p : kDogPlaces) if (std::string(h.name) + "/17" == p.name) return {true, p.x, p.y, p.z};
+    if (const DogPlace* p = dogPlace(h)) return {true, p->x, p->y, p->z}; return {}; }
 constexpr uint32_t joaat(const char* s) { uint32_t h = 0; for (; *s; ++s) { h += uint8_t(*s); h += h << 10; h ^= h >> 6; } h += h << 3; h ^= h >> 11; return h + (h << 15); }
 constexpr uint32_t kAnimal = joaat("weapon_animal");
 

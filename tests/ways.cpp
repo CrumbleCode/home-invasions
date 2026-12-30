@@ -13,7 +13,7 @@ int main(int c, char** v) {
         std::ifstream f(std::filesystem::path(v[1]) / (std::string(h.name) + ".people.json"));
         if (!f) { ++none; continue; }
         const std::string text(std::istreambuf_iterator<char>(f), {}); const ways::Net n = ways::read(text); ++homes;
-        const std::string as = std::string(h.name) + (text.find("\"exits\"") != std::string::npos ? "/15" : "");   // as the mod chooses
+        const std::string as = std::string(h.name) + (text.find("\"exits\"") != std::string::npos ? c > 2 ? v[2] : "/17" : "");   // as the mod chooses
         if (n.empty()) { printf("%s: cannot be read\n", h.name); ++none; continue; }
         std::vector<ways::At> doors;
         for (const Door& d : kDoors) if (as == d.name) doors.push_back({d.x, d.y, d.z + 1.f});
